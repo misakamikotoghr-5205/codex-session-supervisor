@@ -2,70 +2,76 @@
 
 The supervisor loop is host-agnostic. These adapters only **discover** and **read** transcripts. They never write session files and never resume or follow-up into a live agent.
 
+CLI:
+
+```text
+scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
+scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
+```
+
 If an adapter finds nothing, write `kind: workspace-only` in `TARGET.md` and supervise from git / tests / progress files. Lack of a transcript is not permission to guess intent.
 
 ## Implemented kinds
 
-| kind | What it reads | Discovery |
+| kind | CLI alias | What it reads |
 |---|---|---|
-| `codex-rollout` | Codex rollout JSONL | `$CODEX_HOME/sessions` or `~/.codex/sessions/**/rollout-*.jsonl` |
-| `claude-code` | Claude Code project JSONL | `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects/**/*.jsonl` |
-| `cursor-local` | Cursor IDE agent transcripts | `~/.cursor/projects/*/agent-transcripts/**/*.jsonl` plus extra roots |
-| `cursor-cloud` | Dumps already written by Cloud MCP | `/tmp/cursor/cloud-agent-transcripts/<run>/<bcId>/` |
-| `grok-build` | Official Grok Build session dirs | `$GROK_HOME/sessions` or `~/.grok/sessions/**/summary.json` |
-| `grok-agent` | Grok Bot / agent-data JSONL | `/home/box/agent-data/agent-transcripts` and other configured roots |
-| `workspace-only` | No transcript | git + working tree |
+| `codex-rollout` | `codex` | `~/.codex/sessions/**/rollout-*.jsonl` |
+| `cursor-cloud` | `cursor-cloud` | MCP dumps under `/tmp/cursor/cloud-agent-transcripts/` |
+| `cursor-local` | `cursor-local` | `~/.cursor/projects/*/agent-transcripts/` plus extras |
+| `grok-bot` | `grok-bot` | `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` |
+| `claude-project` | `claude` | `~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl` |
+| `grok-build` | `grok-build` | `~/.grok/sessions/<urlencoded-cwd>/<id>/{summary.json,chat_history.jsonl,events.jsonl,subagents/}` |
+| `workspace-only` | `workspace-only` | git + working tree |
 
-Scripts: `scripts/list_sessions.py`, `scripts/snapshot_session.py`.
-
-Environment overrides used by tests and unusual layouts:
-
-- `SUPERVISOR_FAKE_HOME` — pretend this is `$HOME` for Codex/Claude/Cursor/Grok paths
-- `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `CODEX_HOME` / `CODEX_SESSIONS_DIR`, `CURSOR_PROJECTS_DIR`
-- `SUPERVISOR_CURSOR_TRANSCRIPT_ROOTS` — extra Cursor transcript trees (`os.pathsep`)
-- `SUPERVISOR_GROK_AGENT_ROOTS` — extra Grok Bot transcript trees
-- `SUPERVISOR_CLOUD_TRANSCRIPT_ROOT` — Cloud MCP dump root
+`--kind auto` runs every transcript adapter. The same file is not listed twice: agent-data paths are `grok-bot` on auto.
 
 ## Citations (do not invent formats)
 
 ### Codex
 
-- OpenAI Codex rollout recorder: sessions as JSONL at `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`
-- Record envelope: `type` + `payload`, including `session_meta`, `event_msg`, `response_item`
+- OpenAI Codex rollout recorder: `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`
+- Envelope: `type` + `payload` (`session_meta`, `event_msg`, `response_item`)
+- Sub-rollouts (`source` object / `parent_thread_id`) are children, not a second main
+- `sessions_root()` treats `CODEX_HOME` as either the home dir or the sessions dir. It does **not** use a `rollout-dummy` exists-check (that was just `home.exists()`)
 
-### Claude Code
+### Claude Code (`claude-project`)
 
-- Official: [Manage sessions](https://code.claude.com/docs/en/sessions.md) stores transcripts as JSONL at `~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl`. Non-alphanumeric path characters become `-`. `$CLAUDE_CONFIG_DIR` moves storage off `~/.claude`.
-- Official warning: the **entry format is internal** and can change. This adapter only reads documented/widely observed fields: `type`, `sessionId`, `cwd`, `message.content` (`user` / `assistant` / `tool_use`).
-- Skills install: official [Skills](https://code.claude.com/docs/en/skills) — project `.claude/skills/<name>/SKILL.md`, personal `~/.claude/skills/`, invoke `/skill-name`.
+- Official: [Manage sessions](https://code.claude.com/docs/en/sessions.md) — `~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl` where `/` in cwd becomes `-`
+- Entry format is internal. This adapter reads `type`, `sessionId`, `cwd`, `message.content` only
+- Skills: `.claude/skills` and `~/.claude/skills`. Invoke `/session-supervisor`
+- Do not `claude --resume` the main session as a chore
 
 ### Cursor local
 
-- Cursor forum + parsers (`ctx-agent`, Agent Sessions, cursordump): `~/.cursor/projects/<encoded-cwd>/agent-transcripts/<uuid>/<uuid>.jsonl`
-- Lines: `{"role":"user"|"assistant","message":{"content":[...]}}` and `{"type":"turn_ended",...}`
-- User prompts often wrapped in `<user_query>`. Legacy flat `*.txt` is still scanned.
-- Skills: official [Cursor Skills](https://cursor.com/docs/skills) — `.cursor/skills/`, `.agents/skills/`, invoke `/skill-name`.
+- Standard IDE: `~/.cursor/projects/<encoded-cwd>/agent-transcripts/<uuid>/<uuid>.jsonl`
+- Lines: `{role, message.content[]}` plus `turn_ended`
+- Skills: `.cursor/skills` and `~/.cursor/skills`. Never `~/.cursor/skills-cursor/`
+- Invoke `/session-supervisor`
 
-`/home/box/agent-data/agent-transcripts/<agentId>/*.jsonl` is **one** extra layout used by Cursor / Grok Bot on Hengrui's machines. It is not hardcoded as the only Cursor path. That tree is scanned by `grok-agent`.
+### Cursor / Grok Bot (`grok-bot`)
+
+- Extra root (not the only Cursor path): `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl`
+- Same `{role, message.content[]}` shape
+- Skip `[SAND_HIDDEN_PROMPT]`
+- Exclude `sand-subagent-*` and `--exclude-id` / `SUPERVISOR_SELF_ID`
+- No public separate Grok Bot schema. If the roots are absent, use `workspace-only`
 
 ### Cursor Cloud
 
-- MCP tools `list-cloud-agents` and `batch-fetch-details` (this environment). Fetch writes `/tmp/cursor/cloud-agent-transcripts/<datetime-id>/<bcId>/` including `index.json` and optional `transcript.json`.
-- The Python adapter **does not** call MCP. The supervisor conversation uses MCP, then points `snapshot_session.py` at the dump.
-- Never send a follow-up into a still-running Cloud agent (`RUNNING` / busy / 409). Read-only observe only.
+- MCP `list-cloud-agents` / `batch-fetch-details` write `/tmp/cursor/cloud-agent-transcripts/<datetime-id>/<bcId>/`
+- Python reads dumps only. Never follow-up a still-running agent
 
 ### Grok Build
 
-- Official CLI docs: sessions are stored under `~/.grok/sessions`, keyed by working directory. `$GROK_HOME` (default `~/.grok`) is the home for config, auth, **sessions**, skills, plugins, and logs. See [docs.x.ai llms.txt](https://docs.x.ai/llms.txt) and [settings reference](https://docs.x.ai/build/settings/reference).
-- Per-session files cited from [xai-org/grok-build user-guide 17-sessions](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md) and the txcript Grok format notes: a session directory with `summary.json` plus `updates.jsonl` (authoritative ACP stream) and/or `chat_history.jsonl`.
-- This adapter discovers **those cited files only**. It does not invent other Grok filenames.
-- Skills: official [Skills, Plugins & Marketplaces](https://docs.x.ai/build/features/skills-plugins-marketplaces) — `./.grok/skills/`, `~/.grok/skills/`, also `~/.agents/skills/`. Invoke `/skill-name`.
+- Official: sessions under `~/.grok/sessions` / `$GROK_HOME/sessions`, keyed by cwd
+- Files we accept because they are cited: `summary.json`, `chat_history.jsonl`, `events.jsonl`, `subagents/`
+- `updates.jsonl` is an optional extra from xai-org/grok-build / txcript, not required
+- Skills: `.grok/skills` and `~/.grok/skills`. **Grok does not auto-read project `.agents/skills`.** Official docs list `./.grok/skills/`, `~/.grok/skills/`, and user-level `~/.agents/skills/` only
+- Invoke `/session-supervisor`. Do not `grok --resume` or `grok -r <main>`
 
-### Grok Bot / Grok-style local
+## Flags
 
-- No separate public schema beyond the Cursor-style JSONL used on the agent-data layout above.
-- If those roots are absent, do **not** fake a Grok adapter hit. Use `workspace-only`.
-
-## Auto-detect
-
-`snapshot_session.py --kind auto` sniffs rollout names, `.claude/projects`, `agent-transcripts`, `agent-data/agent-transcripts`, Cloud dump names, and Grok `summary.json` + `updates.jsonl` directories.
+- `list_sessions.py --exclude-id` / `SUPERVISOR_SELF_ID` — never snapshot this supervisor as the main
+- `--mains-only` — hide children
+- `growing` — transcript mtime inside `--growing-window` (default 180s)
+- `snapshot_session.py` writes files-touched, fingerprint, event_count/bytes, and `grew:` vs `--prev` or the previous file in `snapshots/`

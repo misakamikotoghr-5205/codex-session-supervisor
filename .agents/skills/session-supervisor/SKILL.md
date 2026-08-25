@@ -52,14 +52,14 @@ IDENTIFY -> SEARCH -> SNAPSHOT -> NODES -> OVERVIEW -> STUCK? -> RECOVER -> CHOR
 
 Read [references/read-only-contract.md](references/read-only-contract.md) and [references/session-adapters.md](references/session-adapters.md).
 
-Run `scripts/list_sessions.py`. Adapters cover:
+Run `scripts/list_sessions.py --kind auto`. Adapters cover:
 
-- Codex: `$CODEX_HOME/sessions` or `~/.codex/sessions/**/rollout-*.jsonl` (`codex-rollout`)
-- Claude Code: `~/.claude/projects/**/*.jsonl` (`claude-code`)
-- Cursor local: `~/.cursor/projects/*/agent-transcripts/` (`cursor-local`)
-- Cursor / Grok Bot local extra root: `/home/box/agent-data/agent-transcripts/<agentId>/*.jsonl` among others (`grok-agent`)
+- Codex: `$CODEX_HOME/sessions` or `~/.codex/sessions/**/rollout-*.jsonl` (`codex-rollout`). Sub-rollouts are children. Pass `--exclude-id` for this supervisor session.
+- Claude Code: `~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl` (`claude-project`)
+- Cursor local: `~/.cursor/projects/*/agent-transcripts/` plus extra roots (`cursor-local`)
+- Cursor / Grok Bot local: `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` among others (`grok-bot`). Skip `[SAND_HIDDEN_PROMPT]`. Exclude `sand-subagent-*`.
 - Cursor Cloud: MCP `list-cloud-agents` then `batch-fetch-details`, then snapshot the dump (`cursor-cloud`). Never follow-up a still-running agent.
-- Grok Build: `~/.grok/sessions/**/summary.json` plus `updates.jsonl` / `chat_history.jsonl` (`grok-build`)
+- Grok Build: `~/.grok/sessions/<urlencoded-cwd>/<id>/{summary.json,chat_history.jsonl,events.jsonl,subagents/}` (`grok-build`). Do not `grok -r` / `grok --resume` the main session.
 - Shared workspace: git log, working tree, existing `progress.md` / `.agent/` / `.supervisor/` (`workspace-only`)
 
 Write the chosen target into `.supervisor/<run-id>/TARGET.md`. If several candidates exist, pick the one that matches the user's repo and is still active. If no transcript is reachable, set `kind: workspace-only` and say so. Never snapshot this supervisor session as if it were the main session.
@@ -79,7 +79,7 @@ Log every query and every kept result in `.supervisor/<run-id>/SEARCH_LOG.md` us
 
 ### 3. Read-only snapshot
 
-Run `scripts/snapshot_session.py` with `--path` to the chosen transcript (or omit it for workspace-only). Produce `.supervisor/<run-id>/snapshots/<utc>.md` containing:
+Run `scripts/snapshot_session.py --kind auto --id <id> --path <path> --workspace <repo> --out .supervisor/<run-id>/snapshots/<utc>.md` (omit `--path` for workspace-only). The snapshot must contain:
 
 - Last user intent
 - Last assistant actions
@@ -120,7 +120,7 @@ It must contain:
 - Known blockers and tried remedies
 - Next supervisor action
 
-After writing, run `scripts/validate_overview.py`.
+After writing, run `scripts/validate_overview.py`. On tick 1 only, after the 24-query sweep, also pass `--strict-search-counts`. Do not pass that flag on a fresh template or later ticks.
 
 ### 6. Detect stuck
 
@@ -156,7 +156,7 @@ Read [references/chore-help.md](references/chore-help.md).
 
 Allowed when stuck: isolate a failing test, write a repro, gather logs, draft a patch on a **side branch**, leave a `DIRECTIVES.md` the main session can read, install a missing skill into `.supervisor/` (not into the main session's prompts unless asked).
 
-Forbidden unless the user explicitly says so: rewriting the main feature, force-pushing, closing the main session, sending a follow-up that hijacks the main agent while it is still running.
+Forbidden unless the user explicitly says so: rewriting the main feature, force-pushing, closing the main session, `claude --resume` / `grok --resume` / `grok -r`, Grok Bot reply/interrupt, or a Cloud Agent follow-up while it is still running.
 
 Prefer leaving `.supervisor/<run-id>/DIRECTIVES.md` for the main session over silently taking over.
 

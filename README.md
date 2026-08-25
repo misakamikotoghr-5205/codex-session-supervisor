@@ -26,23 +26,26 @@ Canonical skill body (do not fork it):
 .agents/skills/session-supervisor/
 ```
 
-`./install.sh` links or copies that folder into the host skill paths. Prefer links so the copies cannot drift.
+`./install.sh` copies that folder into the host skill paths (or links with `--mode link`).
 
 ```bash
-./install.sh              # project links + user-level copies
-./install.sh --project    # this repo only
-./install.sh --user       # your home dirs only
-./install.sh --mode copy  # if symlinks are unavailable
+./install.sh
+./install.sh --project
+./install.sh --project /path/to/repo --hosts cursor,claude
+./install.sh --user --hosts grok
+./install.sh --mode link
 ```
 
 | Host | Project path | User path | Invoke |
 |---|---|---|---|
 | Codex | `.agents/skills/session-supervisor/` | `~/.agents/skills/` and `~/.codex/skills/` | `$session-supervisor` |
-| Cursor | `.cursor/skills/session-supervisor/` (also loads `.agents/skills/`) | `~/.cursor/skills/` | `/session-supervisor` |
+| Cursor | `.cursor/skills/session-supervisor/` | `~/.cursor/skills/` | `/session-supervisor` |
 | Claude Code | `.claude/skills/session-supervisor/` | `~/.claude/skills/` | `/session-supervisor` |
-| Grok Build | `.grok/skills/session-supervisor/` (also loads `~/.agents/skills/`) | `~/.grok/skills/` | `/session-supervisor` |
+| Grok Build | `.grok/skills/session-supervisor/` | `~/.grok/skills/` | `/session-supervisor` |
 
-Restart the host after a user-level install. In this repo, project links are committed so Cursor / Claude Code / Grok can load the skill without an extra step on Unix.
+Grok does **not** auto-read project `.agents/skills`. Install `.grok/skills` (and `~/.grok/skills` for user-level). Never install to `~/.cursor/skills-cursor/`.
+
+Restart the host after a user-level install.
 
 ## Use
 
@@ -78,27 +81,34 @@ The supervisor creates:
 
 `TARGET.md` kinds that are actually implemented:
 
-`codex-rollout` | `cursor-cloud` | `cursor-local` | `claude-code` | `grok-build` | `grok-agent` | `workspace-only`
+`codex-rollout` | `cursor-cloud` | `cursor-local` | `grok-bot` | `claude-project` | `grok-build` | `workspace-only`
 
 If no transcript is reachable, set `kind: workspace-only` and supervise from git / tests / progress files. Do not invent a session format.
 
 ## Session discovery
 
-`scripts/list_sessions.py` and `scripts/snapshot_session.py` use thin adapters. Layouts and citations: [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md).
+```text
+scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
+scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
+```
+
+Layouts and citations: [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md).
 
 | kind | Reads |
 |---|---|
 | `codex-rollout` | `~/.codex/sessions/**/rollout-*.jsonl` |
-| `claude-code` | `~/.claude/projects/**/*.jsonl` |
+| `claude-project` | `~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl` |
 | `cursor-local` | `~/.cursor/projects/*/agent-transcripts/` |
-| `cursor-cloud` | MCP list/fetch, then dumps under `/tmp/cursor/cloud-agent-transcripts/` |
-| `grok-build` | `~/.grok/sessions/**/summary.json` + `updates.jsonl` / `chat_history.jsonl` |
-| `grok-agent` | `/home/box/agent-data/agent-transcripts/<agentId>/*.jsonl` and other configured roots |
+| `cursor-cloud` | MCP dumps under `/tmp/cursor/cloud-agent-transcripts/` |
+| `grok-build` | `~/.grok/sessions/<urlencoded-cwd>/<id>/{summary.json,chat_history.jsonl,events.jsonl,subagents/}` |
+| `grok-bot` | `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` and other configured roots |
 | `workspace-only` | git and working-tree evidence |
 
-Cursor Cloud: never send a follow-up into a still-running agent. Observe only.
+`--exclude-id` / `SUPERVISOR_SELF_ID` skip this supervisor session. `sand-subagent-*` is never treated as a main. Cursor Cloud and Grok Bot: observe only; do not reply, interrupt, or resume.
 
-Prove non-Codex listing locally:
+`validate_overview.py --strict-search-counts` is **tick 1 only**, after the 24-query sweep. A fresh template must pass without that flag.
+
+Prove listing locally:
 
 ```bash
 python3 .agents/skills/session-supervisor/scripts/tests/test_adapters.py
@@ -118,9 +128,9 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 
 ```text
 .agents/skills/session-supervisor/   # canonical body
-.cursor/skills/session-supervisor/   # link/copy
-.claude/skills/session-supervisor/   # link/copy
-.grok/skills/session-supervisor/     # link/copy
+.cursor/skills/session-supervisor/   # copy or link
+.claude/skills/session-supervisor/   # copy or link
+.grok/skills/session-supervisor/     # copy or link
   SKILL.md
   agents/openai.yaml
   references/

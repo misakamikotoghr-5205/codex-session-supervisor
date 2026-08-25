@@ -17,5 +17,7 @@ def summarize_workspace(tail: int) -> dict[str, Any]:
         "recent_events": [],
         "recent_tools": [],
         "errors": [],
+        "files_touched": [],
+        "bytes": 0,
         "note": "No transcript adapter matched. Supervise from git, tests, and progress files. Say so in TARGET.md.",
     }

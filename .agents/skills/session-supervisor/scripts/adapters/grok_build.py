@@ -1,17 +1,14 @@
 """Official Grok Build CLI sessions.
 
-Public docs (https://docs.x.ai/llms.txt, GROK_HOME in settings reference):
-sessions live under `~/.grok/sessions/` or `$GROK_HOME/sessions`, keyed by
-working directory.
+Public docs: `~/.grok/sessions` or `$GROK_HOME/sessions`, keyed by cwd.
+Per-session files we accept because they are cited:
+- review / issue 328: `summary.json`, `chat_history.jsonl`, `events.jsonl`, `subagents/`
+- xai-org/grok-build + txcript: also `updates.jsonl` (optional extra)
 
-Per-session files cited from xai-org/grok-build user-guide 17-sessions and
-independent parsers (txcript): a session directory containing
-`summary.json` plus `updates.jsonl` (authoritative ACP stream) and/or
-`chat_history.jsonl`.
-
-This adapter discovers those cited files only. It does not invent other
-Grok filenames. If the tree is missing, listing returns empty and the
-supervisor falls back to workspace-only.
+Discover a session dir when `summary.json` exists with at least one of
+`chat_history.jsonl`, `events.jsonl`, or `updates.jsonl`.
+Prefer `chat_history.jsonl` for conversation text. Treat `subagents/` as children.
+If the tree is missing, return empty (workspace-only fallback).
 """
 
 from __future__ import annotations
@@ -22,16 +19,19 @@ from urllib.parse import unquote
 
 from .common import (
     SessionRecord,
+    apply_listing_flags,
     coerce_text,
     collapse,
     env_path,
     fake_home,
     file_bytes,
+    files_from_tool_record,
     home_dir,
     iso_mtime,
     iter_jsonl,
     load_json,
     trim_list,
+    unique_keep_order,
 )
 
 
@@ -70,15 +70,19 @@ def _summary_fields(summary: Any) -> dict[str, Any]:
     }
 
 
+def _is_session_dir(path: Path) -> bool:
+    if not (path / "summary.json").is_file():
+        return False
+    return any(
+        (path / name).is_file()
+        for name in ("chat_history.jsonl", "events.jsonl", "updates.jsonl")
+    )
+
+
 def _session_dirs(root: Path) -> list[Path]:
     if not root.is_dir():
         return []
-    dirs: list[Path] = []
-    for summary in root.glob("**/summary.json"):
-        parent = summary.parent
-        if (parent / "updates.jsonl").is_file() or (parent / "chat_history.jsonl").is_file():
-            dirs.append(parent)
-    return dirs
+    return [path.parent for path in root.glob("**/summary.json") if _is_session_dir(path.parent)]
 
 
 def _update_kind(rec: dict[str, Any]) -> str:
@@ -86,7 +90,7 @@ def _update_kind(rec: dict[str, Any]) -> str:
     update = params.get("update") if isinstance(params.get("update"), dict) else rec.get("update")
     if isinstance(update, dict):
         return str(update.get("sessionUpdate") or update.get("session_update") or "")
-    return str(rec.get("sessionUpdate") or rec.get("session_update") or rec.get("method") or "")
+    return str(rec.get("sessionUpdate") or rec.get("session_update") or rec.get("method") or rec.get("type") or "")
 
 
 def _update_payload(rec: dict[str, Any]) -> dict[str, Any]:
@@ -132,19 +136,24 @@ def _is_tool(rec: dict[str, Any]) -> str:
 
 
 def _iter_session_records(session_dir: Path):
-    updates = session_dir / "updates.jsonl"
     history = session_dir / "chat_history.jsonl"
-    if updates.is_file():
-        yield from iter_jsonl(updates)
-    elif history.is_file():
+    updates = session_dir / "updates.jsonl"
+    events = session_dir / "events.jsonl"
+    if history.is_file():
         yield from iter_jsonl(history)
+    elif updates.is_file():
+        yield from iter_jsonl(updates)
+    if events.is_file():
+        yield from iter_jsonl(events)
 
 
-def _extract_meta(session_dir: Path) -> SessionRecord:
+def _extract_meta(session_dir: Path, child: bool = False, parent_id: str = "") -> SessionRecord:
     summary = _summary_fields(load_json(session_dir / "summary.json"))
-    marker = session_dir / "updates.jsonl"
+    marker = session_dir / "chat_history.jsonl"
     if not marker.is_file():
-        marker = session_dir / "chat_history.jsonl"
+        marker = session_dir / "events.jsonl"
+    if not marker.is_file():
+        marker = session_dir / "updates.jsonl"
     if not marker.is_file():
         marker = session_dir / "summary.json"
     record = SessionRecord(
@@ -152,12 +161,14 @@ def _extract_meta(session_dir: Path) -> SessionRecord:
         id=str(summary.get("id") or session_dir.name),
         path=str(session_dir),
         mtime=iso_mtime(marker),
-        bytes=file_bytes(session_dir / "updates.jsonl") + file_bytes(session_dir / "chat_history.jsonl"),
+        bytes=file_bytes(session_dir / "chat_history.jsonl")
+        + file_bytes(session_dir / "events.jsonl")
+        + file_bytes(session_dir / "updates.jsonl"),
         cwd=str(summary.get("cwd") or _decode_cwd(session_dir.parent.name)),
-        source="grok-build",
-        parent_thread_id=str(summary.get("parent") or ""),
+        source="grok-build-subagent" if child else "grok-build",
+        parent_thread_id=str(parent_id or summary.get("parent") or ""),
         first_user_intent=collapse(str(summary.get("title") or ""), 240),
-        extra={"created_at": summary.get("created_at") or ""},
+        extra={"created_at": summary.get("created_at") or "", "child": child},
     )
     if not record.first_user_intent:
         for rec in _iter_session_records(session_dir):
@@ -166,12 +177,21 @@ def _extract_meta(session_dir: Path) -> SessionRecord:
                 if text:
                     record.first_user_intent = collapse(text, 240)
                     break
-    return record
+    return apply_listing_flags(record, marker if marker.is_file() else session_dir)
 
 
 def list_grok_build() -> list[SessionRecord]:
-    root = sessions_root()
-    rows = [_extract_meta(path) for path in _session_dirs(root)]
+    rows: list[SessionRecord] = []
+    for path in _session_dirs(sessions_root()):
+        if path.parent.name == "subagents":
+            continue
+        parent = _extract_meta(path)
+        rows.append(parent)
+        sub = path / "subagents"
+        if sub.is_dir():
+            for child in sub.iterdir():
+                if child.is_dir() and _is_session_dir(child):
+                    rows.append(_extract_meta(child, child=True, parent_id=parent.id))
     rows.sort(key=lambda r: r.mtime, reverse=True)
     return rows
 
@@ -181,6 +201,7 @@ def summarize_grok_build(path: Path, tail: int) -> dict[str, Any]:
     events: list[str] = []
     errors: list[str] = []
     tools: list[str] = []
+    files: list[str] = []
     last_user = ""
     last_assistant = ""
     count = 0
@@ -197,15 +218,18 @@ def summarize_grok_build(path: Path, tail: int) -> dict[str, Any]:
         tool = _is_tool(rec)
         if tool:
             tools.append(tool)
-        if "error" in kind or rec.get("isError") or rec.get("is_error"):
+        files.extend(files_from_tool_record(rec))
+        if "error" in kind or rec.get("isError") or rec.get("is_error") or rec.get("type") == "error":
             errors.append(collapse(text or kind, 240))
     return {
         "target": str(path),
         "kind": "grok-build",
         "event_count": count,
+        "bytes": file_bytes(session_dir / "chat_history.jsonl") + file_bytes(session_dir / "events.jsonl"),
         "last_user": collapse(last_user, 400),
         "last_assistant": collapse(last_assistant, 400),
         "recent_events": trim_list(events, tail),
         "recent_tools": trim_list(tools, tail),
         "errors": errors[-10:],
+        "files_touched": unique_keep_order(files)[-40:],
     }

@@ -17,17 +17,20 @@ from typing import Any
 
 from .common import (
     SessionRecord,
+    apply_listing_flags,
     coerce_text,
     collapse,
     env_path,
     fake_home,
     file_bytes,
+    files_from_tool_record,
     first_jsonl_records,
     home_dir,
     human_user_text,
     iso_mtime,
     iter_jsonl,
     trim_list,
+    unique_keep_order,
 )
 
 
@@ -82,12 +85,12 @@ def _tools(rec: dict[str, Any]) -> list[str]:
 
 def _extract_meta(path: Path) -> SessionRecord:
     record = SessionRecord(
-        kind="claude-code",
+        kind="claude-project",
         id=path.stem,
         path=str(path),
         mtime=iso_mtime(path),
         bytes=file_bytes(path),
-        source="claude-code",
+        source="claude-project",
     )
     for rec in first_jsonl_records(path, limit=80):
         if rec.get("sessionId") and record.id == path.stem:
@@ -100,7 +103,7 @@ def _extract_meta(path: Path) -> SessionRecord:
             intent = _user_text(rec)
             if intent:
                 record.first_user_intent = intent
-    return record
+    return apply_listing_flags(record, path)
 
 
 def list_claude_code() -> list[SessionRecord]:
@@ -116,6 +119,7 @@ def summarize_claude_code(path: Path, tail: int) -> dict[str, Any]:
     events: list[str] = []
     errors: list[str] = []
     tools: list[str] = []
+    files: list[str] = []
     last_user = ""
     last_assistant = ""
     count = 0
@@ -130,6 +134,7 @@ def summarize_claude_code(path: Path, tail: int) -> dict[str, Any]:
             last_assistant = assistant
             events.append(collapse(assistant, 200))
         tools.extend(_tools(rec))
+        files.extend(files_from_tool_record(rec))
         if rec.get("type") in {"tool_result"} or (
             isinstance(rec.get("toolUseResult"), dict)
             and rec["toolUseResult"].get("is_error")
@@ -141,11 +146,13 @@ def summarize_claude_code(path: Path, tail: int) -> dict[str, Any]:
             errors.append(collapse(coerce_text(rec), 240))
     return {
         "target": str(path),
-        "kind": "claude-code",
+        "kind": "claude-project",
         "event_count": count,
+        "bytes": file_bytes(path),
         "last_user": collapse(last_user, 400),
         "last_assistant": collapse(last_assistant, 400),
         "recent_events": trim_list(events, tail),
         "recent_tools": trim_list(tools, tail),
         "errors": errors[-10:],
+        "files_touched": unique_keep_order(files)[-40:],
     }

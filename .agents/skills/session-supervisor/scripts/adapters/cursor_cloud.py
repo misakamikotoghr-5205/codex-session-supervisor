@@ -18,13 +18,16 @@ from typing import Any
 
 from .common import (
     SessionRecord,
+    apply_listing_flags,
     coerce_text,
     collapse,
     env_path,
     file_bytes,
+    files_from_tool_record,
     iso_mtime,
     load_json,
     trim_list,
+    unique_keep_order,
 )
 
 RUNNING_STATUSES = {
@@ -153,7 +156,7 @@ def _extract_meta(agent_dir: Path) -> SessionRecord:
                 if text:
                     record.first_user_intent = collapse(text, 240)
                     break
-    return record
+    return apply_listing_flags(record, marker if marker.exists() else agent_dir)
 
 
 def list_cursor_cloud() -> list[SessionRecord]:
@@ -171,6 +174,7 @@ def summarize_cursor_cloud(path: Path, tail: int) -> dict[str, Any]:
     events: list[str] = []
     errors: list[str] = []
     tools: list[str] = []
+    files: list[str] = []
     last_user = ""
     last_assistant = ""
     count = 0
@@ -188,6 +192,7 @@ def summarize_cursor_cloud(path: Path, tail: int) -> dict[str, Any]:
             name = rec.get("name") or rec.get("tool") or rec.get("toolName")
             if name:
                 tools.append(str(name))
+            files.extend(files_from_tool_record(rec))
             if rec.get("error") or role in {"error"}:
                 errors.append(collapse(str(rec.get("error") or text), 240))
     events_path = agent_dir / "events.json"
@@ -205,11 +210,13 @@ def summarize_cursor_cloud(path: Path, tail: int) -> dict[str, Any]:
         "target": str(path),
         "kind": "cursor-cloud",
         "event_count": count,
+        "bytes": file_bytes(transcript) if transcript.is_file() else 0,
         "last_user": collapse(last_user, 400),
         "last_assistant": collapse(last_assistant, 400),
         "recent_events": trim_list(events, tail),
         "recent_tools": trim_list(tools, tail),
         "errors": errors[-10:],
+        "files_touched": unique_keep_order(files)[-40:],
         "status": status,
         "running": status in RUNNING_STATUSES,
         "do_not_hijack": True,

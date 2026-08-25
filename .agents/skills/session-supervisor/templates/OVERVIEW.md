@@ -5,7 +5,7 @@
 - updated_at:
 - supervisor_session:
 - main_session_id:
-- main_session_kind: codex-rollout | cursor-cloud | cursor-local | claude-code | grok-build | grok-agent | workspace-only
+- main_session_kind: codex-rollout | cursor-cloud | cursor-local | grok-bot | claude-project | grok-build | workspace-only
 - main_session_path_or_url:
 - workspace:
 - check_interval: 10m

@@ -19,7 +19,7 @@ Allowed:
 Forbidden:
 
 - Edit or truncate a rollout / transcript file
-- Resume the main session as yourself (`codex resume`, `claude --resume`, `grok --resume`, Cursor follow-up)
+- Resume the main session as yourself (`codex resume`, `claude --resume`, `grok --resume`, `grok -r`, Grok Bot reply/interrupt, Cursor follow-up)
 - Overwrite the main session's plan, contract, or progress files
 - Force-push the main session's branch
 - Send a follow-up into a still-running Cloud Agent unless the user explicitly asks (a running agent returns busy / 409). Observe only.
@@ -36,13 +36,13 @@ $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl
 
 Sub-agent rollouts are separate files. Treat them as children of the main session, not as a second main task.
 
-### Claude Code (`claude-code`)
+### Claude Code (`claude-project`)
 
 ```text
-~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl
+~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl
 ```
 
-Official docs: transcripts are JSONL; the exact entry format is internal. Read `type` / `sessionId` / `cwd` / `message` only.
+Official docs: transcripts are JSONL; the exact entry format is internal. Read `type` / `sessionId` / `cwd` / `message` only. Do not `claude --resume` the main session as a chore.
 
 ### Cursor local (`cursor-local`)
 
@@ -52,15 +52,15 @@ Official docs: transcripts are JSONL; the exact entry format is internal. Read `
 
 Plus any extra roots in `SUPERVISOR_CURSOR_TRANSCRIPT_ROOTS`. Do not assume a single absolute path.
 
-### Cursor / Grok Bot local (`grok-agent`)
+### Cursor / Grok Bot local (`grok-bot`)
 
 One known extra layout (not the only Cursor path):
 
 ```text
-/home/box/agent-data/agent-transcripts/<agentId>/*.jsonl
+/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl
 ```
 
-Also `$HOME/agent-data/agent-transcripts` and `SUPERVISOR_GROK_AGENT_ROOTS`.
+Lines are `{role, message.content[]}`. Skip `[SAND_HIDDEN_PROMPT]`. Exclude `sand-subagent-*` and this supervisor id (`--exclude-id` / `SUPERVISOR_SELF_ID`). Also `$HOME/agent-data/agent-transcripts` and `SUPERVISOR_GROK_AGENT_ROOTS`.
 
 ### Cursor Cloud (`cursor-cloud`)
 
@@ -76,11 +76,13 @@ If status is `RUNNING`, observe only. Never hijack.
 ### Grok Build (`grok-build`)
 
 ```text
-~/.grok/sessions/<cwd-key>/<session-id>/summary.json
-~/.grok/sessions/<cwd-key>/<session-id>/updates.jsonl
+~/.grok/sessions/<urlencoded-cwd>/<id>/summary.json
+~/.grok/sessions/<urlencoded-cwd>/<id>/chat_history.jsonl
+~/.grok/sessions/<urlencoded-cwd>/<id>/events.jsonl
+~/.grok/sessions/<urlencoded-cwd>/<id>/subagents/
 ```
 
-Discover only those cited files. If they are absent, do not invent a Grok format.
+`updates.jsonl` is an optional extra cited by grok-build/txcript. Discover only those cited files. If they are absent, do not invent a Grok format. Do not `grok --resume` / `grok -r` the main session.
 
 ### Shared workspace fallback (`workspace-only`)
 
@@ -124,7 +126,7 @@ Write once, update if the target changes:
 ```markdown
 # Target
 
-- kind: codex-rollout | cursor-cloud | cursor-local | claude-code | grok-build | grok-agent | workspace-only
+- kind: codex-rollout | cursor-cloud | cursor-local | grok-bot | claude-project | grok-build | workspace-only
 - id:
 - path_or_url:
 - cwd:

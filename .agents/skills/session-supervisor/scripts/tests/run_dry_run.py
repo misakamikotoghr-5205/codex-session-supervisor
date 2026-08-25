@@ -22,7 +22,7 @@ def main() -> int:
         paths = build_fixture(root)
         env = activate_fixture(paths)
         listed = subprocess.check_output(
-            [sys.executable, str(SCRIPT_DIR / "list_sessions.py"), "--json", "--limit", "20"],
+            [sys.executable, str(SCRIPT_DIR / "list_sessions.py"), "--json", "--kind", "auto"],
             env=env,
             text=True,
         )
@@ -33,10 +33,10 @@ def main() -> int:
             print(f"  {row['kind']:14} {row['id']:16} {row['first_user_intent']}")
         for label, path in (
             ("codex-rollout", paths["codex"]),
-            ("claude-code", paths["claude"]),
+            ("claude-project", paths["claude"]),
             ("cursor-local", paths["cursor"]),
             ("grok-build", paths["grok_dir"]),
-            ("grok-agent", paths["grok_bot"]),
+            ("grok-bot", paths["grok_bot"]),
             ("cursor-cloud", paths["cloud_idle"]),
         ):
             text = subprocess.check_output(
@@ -53,19 +53,17 @@ def main() -> int:
             )
             kind_line = next(line for line in text.splitlines() if line.startswith("- kind:"))
             print(f"snapshot {label}: {kind_line}")
-        if payload["workspace_fallback"]:
-            return 1
         expected = {
             "codex-rollout",
-            "claude-code",
+            "claude-project",
             "cursor-local",
             "cursor-cloud",
             "grok-build",
-            "grok-agent",
+            "grok-bot",
         }
         found = {row["kind"] for row in payload["sessions"]}
         missing = expected - found
-        if missing:
+        if missing or payload["workspace_fallback"]:
             print("missing kinds:", sorted(missing), file=sys.stderr)
             return 1
         print("dry-run ok: adapters listed and snapshotted more than Codex rollouts")

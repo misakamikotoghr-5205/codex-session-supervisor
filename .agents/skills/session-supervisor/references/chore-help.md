@@ -26,8 +26,10 @@ Do the smallest thing that unblocks the main session:
 - Rewriting the feature the main session is mid-implementing
 - `git reset --hard` on the main session's branch
 - Force-push
-- Closing, cancelling, or resuming the main session as yourself (`codex resume`, `claude --resume`, `grok --resume`)
+- Closing, cancelling, or resuming the main session as yourself (`codex resume`, `claude --resume`, `grok --resume`, `grok -r <main>`)
 - Follow-up into a still-running Cloud Agent (409 / busy)
+- Grok Bot reply / interrupt / follow-up into a still-running box agent
+- `claude --resume` of the main Claude Code session as a chore
 - Committing secrets
 - "Helpful" refactors
 

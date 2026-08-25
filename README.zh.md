@@ -26,23 +26,26 @@
 .agents/skills/session-supervisor/
 ```
 
-`./install.sh` 会把该目录链接或复制到各宿主的 skill 路径。优先用链接，避免分叉。
+`./install.sh` 会把该目录复制到各宿主的 skill 路径（或用 `--mode link` 建链接）。
 
 ```bash
-./install.sh              # 本仓库链接 + 用户目录
-./install.sh --project    # 只装到本仓库
-./install.sh --user       # 只装到家目录
-./install.sh --mode copy  # 不能建 symlink 时用复制
+./install.sh
+./install.sh --project
+./install.sh --project /path/to/repo --hosts cursor,claude
+./install.sh --user --hosts grok
+./install.sh --mode link
 ```
 
 | 宿主 | 项目路径 | 用户路径 | 调用 |
 |---|---|---|---|
 | Codex | `.agents/skills/session-supervisor/` | `~/.agents/skills/` 与 `~/.codex/skills/` | `$session-supervisor` |
-| Cursor | `.cursor/skills/session-supervisor/`（也会读 `.agents/skills/`） | `~/.cursor/skills/` | `/session-supervisor` |
+| Cursor | `.cursor/skills/session-supervisor/` | `~/.cursor/skills/` | `/session-supervisor` |
 | Claude Code | `.claude/skills/session-supervisor/` | `~/.claude/skills/` | `/session-supervisor` |
-| Grok Build | `.grok/skills/session-supervisor/`（也会读 `~/.agents/skills/`） | `~/.grok/skills/` | `/session-supervisor` |
+| Grok Build | `.grok/skills/session-supervisor/` | `~/.grok/skills/` | `/session-supervisor` |
 
-用户级安装后请重启对应宿主。本仓库已提交项目内链接，Unix 上 Cursor / Claude Code / Grok 可直接发现。
+Grok **不会**自动读取项目里的 `.agents/skills`。项目级必须装 `.grok/skills`，用户级装 `~/.grok/skills`。不要装到 `~/.cursor/skills-cursor/`。
+
+用户级安装后请重启对应宿主。
 
 ## 用法
 
@@ -78,27 +81,34 @@
 
 已实现的 `TARGET.md` kind：
 
-`codex-rollout` | `cursor-cloud` | `cursor-local` | `claude-code` | `grok-build` | `grok-agent` | `workspace-only`
+`codex-rollout` | `cursor-cloud` | `cursor-local` | `grok-bot` | `claude-project` | `grok-build` | `workspace-only`
 
 如果找不到任何 transcript，写成 `kind: workspace-only`，只凭 git / 测试 / 进度文件监督。不要编造会话格式。
 
 ## 会话发现
 
-`scripts/list_sessions.py` 和 `scripts/snapshot_session.py` 使用薄适配器。路径与出处见 [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md)。
+```text
+scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
+scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
+```
+
+路径与出处见 [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md)。
 
 | kind | 读取内容 |
 |---|---|
 | `codex-rollout` | `~/.codex/sessions/**/rollout-*.jsonl` |
-| `claude-code` | `~/.claude/projects/**/*.jsonl` |
+| `claude-project` | `~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl` |
 | `cursor-local` | `~/.cursor/projects/*/agent-transcripts/` |
-| `cursor-cloud` | MCP 列出/拉取后，读取 `/tmp/cursor/cloud-agent-transcripts/` 转储 |
-| `grok-build` | `~/.grok/sessions/**/summary.json` + `updates.jsonl` / `chat_history.jsonl` |
-| `grok-agent` | `/home/box/agent-data/agent-transcripts/<agentId>/*.jsonl` 以及其他配置根目录 |
+| `cursor-cloud` | MCP 转储 `/tmp/cursor/cloud-agent-transcripts/` |
+| `grok-build` | `~/.grok/sessions/<urlencoded-cwd>/<id>/{summary.json,chat_history.jsonl,events.jsonl,subagents/}` |
+| `grok-bot` | `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` 以及其他配置根目录 |
 | `workspace-only` | 只看 git 和工作区证据 |
 
-Cursor Cloud：不要向仍在运行的 agent 发送 follow-up，只观察。
+`--exclude-id` / `SUPERVISOR_SELF_ID` 用来排除本监督会话。`sand-subagent-*` 不当主会话。Cursor Cloud 和 Grok Bot：只观察，不要回复、打断或 resume。
 
-本地验证「不止 Codex rollout」：
+`validate_overview.py --strict-search-counts` **只用于第一轮**、而且必须已经做完 24 条检索。空白模板不能带这个旗标。
+
+本地验证列举：
 
 ```bash
 python3 .agents/skills/session-supervisor/scripts/tests/test_adapters.py
@@ -118,18 +128,18 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 
 ```text
 .agents/skills/session-supervisor/   # 权威正文
-.cursor/skills/session-supervisor/   # 链接或副本
-.claude/skills/session-supervisor/   # 链接或副本
-.grok/skills/session-supervisor/     # 链接或副本
+.cursor/skills/session-supervisor/   # 副本或链接
+.claude/skills/session-supervisor/   # 副本或链接
+.grok/skills/session-supervisor/     # 副本或链接
   SKILL.md
   agents/openai.yaml
   references/
-    search-protocol.md      # 大检索量协议
-    read-only-contract.md   # 只读契约
-    session-adapters.md     # 会话发现与出处
-    node-detection.md       # 节点切分与文件标记
-    stuck-detection.md      # 卡住判定
-    chore-help.md           # 杂活边界
+    search-protocol.md
+    read-only-contract.md
+    session-adapters.md
+    node-detection.md
+    stuck-detection.md
+    chore-help.md
   templates/
   scripts/
     init_run.sh

@@ -11,8 +11,16 @@ ROOT="."
 RUN_ID=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --root) ROOT="${2:-}"; shift 2 ;;
-    --run-id) RUN_ID="${2:-}"; shift 2 ;;
+    --root)
+      if [[ -z "${2:-}" || "$2" == -* ]]; then usage; fi
+      ROOT="$2"
+      shift 2
+      ;;
+    --run-id)
+      if [[ -z "${2:-}" || "$2" == -* ]]; then usage; fi
+      RUN_ID="$2"
+      shift 2
+      ;;
     -h|--help) usage ;;
     *) usage ;;
   esac
@@ -47,13 +55,16 @@ if [[ ! -f "$DEST/TARGET.md" ]]; then
   cat > "$DEST/TARGET.md" <<EOF
 # Target
 
-- kind: # codex-rollout | cursor-cloud | cursor-local | claude-code | grok-build | grok-agent | workspace-only
+- kind:
 - id:
 - path_or_url:
 - cwd:
 - first_user_intent:
 - excluded_self_ids:
 - identified_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+Implemented kinds: codex-rollout | cursor-cloud | cursor-local | grok-bot | claude-project | grok-build | workspace-only
+If no transcript is reachable, set kind: workspace-only and say that here.
 EOF
 fi
 
