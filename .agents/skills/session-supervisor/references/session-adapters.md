@@ -8,6 +8,7 @@ CLI:
 scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
 scripts/act_session.py --kind … --id … --status … --directives .supervisor/<run-id>/DIRECTIVES.md
+scripts/auto_tick.py --mode auto|manual --host auto --kind … --id … --status … --verdict … --directives .supervisor/<run-id>/DIRECTIVES.md
 ```
 
 If an adapter finds nothing, or the transcript is unreadable, write `kind: workspace-only` in `TARGET.md` and supervise from the worker tree (git optional). Lack of a transcript is not permission to guess intent.
@@ -104,3 +105,21 @@ Identify order: user id/path → `--workspace` rank → grok-bot / cursor-local 
 Enable Cloud send: export `CURSOR_API_KEY` (optional `CURSOR_API_BASE`). Optional `SUPERVISOR_SEND_HOOK` for Grok Bot automation.
 
 Every attempt is appended to `.supervisor/<run-id>/act-log.jsonl` (`who`, `kind`, `id`, `action`/`result`, `backend`, redacted `payload_summary`, `http_status`). Secrets and the nudge body are redacted (`[nudge]`). The delivered text is the DIRECTIVES excerpt (blocker / next / do-not-redo), not the whole overview.
+
+## Auto mode (self-wake)
+
+`auto` is the default automated state. `manual` is one tick and stop.
+
+Cited wake paths only — see [auto-mode.md](auto-mode.md):
+
+| Supervisor host | Backend | Tool |
+|---|---|---|
+| Cursor Cloud | `cursor-subscribe-timer` | `subscribe_timer` (`delaySeconds`) |
+| Cursor IDE | `cursor-loop` | `/loop` |
+| Claude Code | `claude-loop` | `/loop` / CronCreate |
+| Grok Build | `grok-loop` | `/loop` / `scheduler_create` |
+| Grok Bot | `grok-routine` | conversational routine |
+| Codex | none | hook or 600s fallback record; no official CLI timer |
+| no host | none | write `SCHEDULE.md`; do not `sleep()` |
+
+Cadence: 90s live, 180s healthy, 600s fallback record only. `scripts/auto_tick.py` never sleeps.

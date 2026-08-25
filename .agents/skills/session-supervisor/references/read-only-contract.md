@@ -17,6 +17,7 @@ Allowed:
 - Write supervisor artifacts under `.supervisor/<run-id>/`
 - **Deliver** `DIRECTIVES.md` into the main session (ACT) when a documented backend can send
 - **Resume / continue** a paused, idle, or waiting main session with that directive
+- **Self-wake this supervisor** in `auto` mode via a documented host timer (`subscribe_timer`, `/loop`, CronCreate, Grok `/loop` / routine, or `SUPERVISOR_WAKE_HOOK`)
 
 Forbidden:
 
@@ -25,6 +26,7 @@ Forbidden:
 - Overwrite the main session's plan, contract, or progress files
 - Force-push the main session's branch
 - Interrupt a **running** turn unless the user asked and the host has a documented interrupt. Cursor Cloud follow-up while RUNNING is `409`; queue and wait, do not busy-loop
+- `sleep()` this conversation for 10 minutes. Auto mode reschedules and ends the turn. 10 minutes is a fallback interval to record, not a hard wait.
 
 ## How to find the main session
 
@@ -154,6 +156,8 @@ Write once, update if the target changes:
 - excluded_self_ids:
 - act_backend: cursor-cloud-api | send-to-agent | codex-exec-resume | claude-print-resume | grok-print-resume | none
 - act_last: sent | queued | needs_host_tool | unavailable | skipped
+- mode: auto | manual
+- schedule_host: auto | cursor-cloud | cursor | claude | grok-build | grok-bot | codex
 - identified_at:
 ```
 

@@ -16,6 +16,7 @@
 6. 卡住时先读总览找解决方案；没有再用网络扩检索
 7. 帮主对话处理杂活（复现、隔离失败、写指令、在 side branch 上打补丁）
 8. **ACT**：把 `DIRECTIVES.md` 送进主会话，并在暂停/空闲时 resume
+9. 默认 **`auto`**：自己叫醒下一轮（不是空等 10 分钟）
 
 各宿主官方都没有现成的「盯另一个长期会话 + 记节点 md + 卡住先读旧文档」skill，所以才有这一份。
 
@@ -56,7 +57,7 @@ Grok **不会**自动读取项目里的 `.agents/skills`。项目级必须装 `.
 用 session-supervisor 监督另一个正在进行的会话。
 主会话：<transcript 路径 | session id | Cursor agent URL | 「这个仓库里最新的另一个会话」>
 目标：<一句话>
-每 10 分钟检查一次。
+模式：auto（默认，自己叫醒）。演练用 manual，只跑一轮。
 ```
 
 各宿主调用方式：
@@ -77,6 +78,9 @@ Grok **不会**自动读取项目里的 `.agents/skills`。项目级必须装 `.
   DIRECTIVES.md        # 卡住时给主会话的指令
   act-log.jsonl        # 每次发送/恢复（密钥已打码）
   PENDING_SEND.json    # 宿主需要调用 SendToAgent 时
+  SCHEDULE.md          # auto / manual 叫醒计划
+  schedule-log.jsonl
+  PENDING_WAKE.json    # subscribe_timer / /loop / routine
   nodes/N00X-*.md
   snapshots/<utc>.md
   chores/
@@ -94,6 +98,7 @@ Grok **不会**自动读取项目里的 `.agents/skills`。项目级必须装 `.
 scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
 scripts/act_session.py --kind … --id … --status paused|idle|running --directives .supervisor/<run-id>/DIRECTIVES.md
+scripts/auto_tick.py --mode auto|manual --host auto --kind … --id … --status … --verdict … --directives .supervisor/<run-id>/DIRECTIVES.md
 ```
 
 路径与出处见 [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md)。
@@ -127,6 +132,21 @@ scripts/act_session.py --kind … --id … --status paused|idle|waiting|running 
 
 Cloud 跟进需要 `CURSOR_API_KEY`（官方 `POST /v1/agents/{id}/runs`；Cloud MCP 不能发）。Codex / Claude / Grok Build 用 PATH 上已文档化的无界面 resume。Grok Bot 可用可选的 `SUPERVISOR_SEND_HOOK`。日志：`.supervisor/<run-id>/act-log.jsonl`（`who`、kind、id、打码后的摘要、结果）。
 
+### Auto 模式（实时监督）
+
+**默认 `auto`。** 这样才能不用 Hengrui 回来也继续跑。每一轮：snapshot → 是否卡住 → 催促/恢复暂停的 worker → 落盘 → **自己叫醒**。不要在这一轮 `sleep()` 10 分钟。
+
+| 宿主 | 打开 auto |
+|---|---|
+| Cursor Cloud | `subscribe_timer`（`delaySeconds`），然后结束本轮 |
+| Cursor IDE | `/loop` |
+| Claude Code | `/loop 1m …` 或 CronCreate |
+| Grok Build | `/loop 90s …` 或 `scheduler_create` |
+| Grok Bot | 建一条 **routine**，或 `SUPERVISOR_WAKE_HOOK` |
+| Codex | 官方 CLI 没有 timer — 只用 hook，或记下 10 分钟 **fallback** |
+
+节奏：卡住/暂停 **90 秒**，健康 **180 秒**。**`manual`** 只跑一轮（演练）。详见 [references/auto-mode.md](.agents/skills/session-supervisor/references/auto-mode.md)。
+
 如果宿主 `Read()` 拒绝 `/home/box/agent-data/agent-transcripts`，仍要跑 Python 脚本。脚本也读不到时用 `--kind workspace-only --workspace <worker-root>`。即使 worker 目录不是 git 仓库，也只写 `.supervisor/<run-id>/`，不要要求 `cursor/session-supervisor-<run-id>`。
 
 `validate_overview.py --strict-search-counts` **只用于第一轮**、而且必须已经做完 24 条检索。空白模板不能带这个旗标。
@@ -136,6 +156,7 @@ Cloud 跟进需要 `CURSOR_API_KEY`（官方 `POST /v1/agents/{id}/runs`；Cloud
 ```bash
 python3 .agents/skills/session-supervisor/scripts/tests/test_adapters.py
 python3 .agents/skills/session-supervisor/scripts/tests/test_act.py
+python3 .agents/skills/session-supervisor/scripts/tests/test_auto.py
 python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 ```
 
@@ -161,6 +182,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     search-protocol.md
     read-only-contract.md
     session-adapters.md
+    auto-mode.md
     node-detection.md
     stuck-detection.md
     chore-help.md
@@ -170,6 +192,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     list_sessions.py
     snapshot_session.py
     act_session.py
+    auto_tick.py
     fingerprint_progress.py
     validate_overview.py
     adapters/

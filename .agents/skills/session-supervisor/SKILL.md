@@ -1,6 +1,6 @@
 ---
 name: session-supervisor
-description: Open a NEW conversation to supervise another in-progress coding-agent task (Codex, Cursor, Claude Code, Grok). High-volume search for papers and skills, read the other session, detect nodes, write overview markdown, recover from the overview, then ACT: deliver DIRECTIVES.md into the other session and resume it when paused/idle. Do not use for ordinary single-session coding. Do not become the implementer.
+description: Open a NEW conversation to supervise another in-progress coding-agent task (Codex, Cursor, Claude Code, Grok). High-volume search, read the other session, write overview markdown, ACT (nudge/resume), then stay in auto mode so the supervisor self-wakes. Do not use for ordinary single-session coding. Do not become the implementer.
 when-to-use: supervise watch babysit unstick shadow another already-running session
 metadata:
   short-description: Supervise another live coding session
@@ -29,6 +29,7 @@ Invocation:
 6. **Every paper and every skill must be logged with a purpose.** No bare links.
 7. **Mark original files by citation, not by mutating them.** Record path + node + purpose in the file index. Do not insert comments into the main task's source unless a stuck-chore explicitly requires it.
 8. **Recover from the overview before searching again.** If stuck, read `OVERVIEW.md` first. Expand the web search only after the overview has no usable remedy.
+9. **Auto by default.** Live supervision self-wakes. Do not park this turn for 10 minutes. `manual` is one tick and stop.
 
 ## Inputs to collect immediately
 
@@ -37,16 +38,16 @@ If the user did not give these, infer what you can, then ask only for what block
 - Main session id, transcript path, Cursor `bcId` / agent URL, Claude session id, Grok session dir, or "latest other session in this repo"
 - Workspace / repo root the main session is working in
 - Goal of the main task, in one sentence if known
-- How often to re-check (default 10 minutes)
+- Mode: **`auto`** (default, live supervision) or **`manual`** (one tick and stop, for drills)
 
-Then run `scripts/init_run.sh` and `scripts/list_sessions.py`.
+Then run `scripts/init_run.sh` and `scripts/list_sessions.py`. Auto is what makes live supervision actually run.
 
 ## Operating loop
 
 Every supervisor tick must follow this order. Do not skip ahead.
 
 ```text
-IDENTIFY -> SEARCH -> SNAPSHOT -> NODES -> OVERVIEW -> STUCK? -> RECOVER -> CHORE -> ACT -> PERSIST -> WAIT
+IDENTIFY -> SEARCH -> SNAPSHOT -> NODES -> OVERVIEW -> STUCK? -> RECOVER -> CHORE -> ACT -> PERSIST -> SCHEDULE
 ```
 
 ### 1. Identify the main session
@@ -144,7 +145,7 @@ Write the verdict into `OVERVIEW.md` (`healthy` / `slow` / `stuck` / `blocked` /
 
 ### 7. Recover
 
-If `healthy` or `slow` **and the worker is still running**: update overview, do not touch the main tree, skip ACT send, go to wait.
+If `healthy` or `slow` **and the worker is still running**: update overview, do not touch the main tree, skip ACT send, go to schedule.
 
 If the worker is **paused / idle / waiting**, or the verdict is `stuck` / `blocked` / complete-but-unfinished:
 
@@ -182,15 +183,32 @@ scripts/act_session.py --kind <kind> --id <id> --status <running|paused|idle|wai
 
 Enable Cloud follow-up with `CURSOR_API_KEY` (official `POST /v1/agents/{id}/runs`). Codex / Claude / Grok Build use documented headless resume CLIs on PATH. Grok Bot resume **is** SendToAgent, not `codex resume`.
 
-### 10. Persist and wait
+### 10. Persist and schedule (auto vs manual)
 
-1. Update `OVERVIEW.md`, `SEARCH_LOG.md`, node files, `FILE_INDEX.md`, and `act-log.jsonl` (`who`, `kind`, `id`, payload summary, result) under `.supervisor/<run-id>/`.
+Read [references/auto-mode.md](references/auto-mode.md).
+
+1. Update `OVERVIEW.md`, `SEARCH_LOG.md`, node files, `FILE_INDEX.md`, `act-log.jsonl`, and `schedule-log.jsonl` under `.supervisor/<run-id>/`.
 2. Persist there even when the worker tree is **not a git repo**. Do not `git init` the worker. Do not require `cursor/session-supervisor-<run-id>`. Only commit if the supervisor's own tree is already a git repo **and** the user wants a record.
-3. If a timer/subscription tool exists, schedule the next tick and end the turn. Otherwise, tell the user the next check time and stop. Do not busy-wait.
+3. Run:
+
+```text
+scripts/auto_tick.py --mode auto|manual --host auto --kind <kind> --id <id> --status … --verdict … --directives .supervisor/<run-id>/DIRECTIVES.md
+```
+
+4. **`auto` (default).** This is the automated state. Do **not** sit idle for 10 minutes. Do **not** `sleep()` this turn. Cadence is **90s** when stuck/paused/idle/waiting, **180s** when healthy. Call the documented host wake tool from `PENDING_WAKE.json`, then **end the turn** so the host can wake you.
+   - Cursor Cloud: `subscribe_timer` (`delaySeconds`, recurring). Unsubscribe first if you must change the delay (same name is a no-op).
+   - Cursor IDE: `/loop` if that skill exists.
+   - Claude Code: `/loop 1m <tick prompt>` or CronCreate.
+   - Grok Build: `/loop 90s <tick prompt>` or `scheduler_create`.
+   - Grok Bot: ask the Bot to create a **routine**, or `SUPERVISOR_WAKE_HOOK`.
+   - Codex: official CLI has **no** scheduler. Hook or 10-minute **fallback record** only.
+5. **`manual`.** One tick and stop. For drills. Do not reschedule.
+6. 10 minutes is **only** the fallback interval to write in `SCHEDULE.md` when the host cannot wake you. It is not a hard wait and not a `sleep(600)`.
 
 ## Output the user should see each tick
 
 - Which main session you are watching
+- Mode (`auto` / `manual`) and next wake (host tool + delay)
 - Search counts this tick (queries / papers kept / skills kept)
 - Nodes added or updated
 - Stuck verdict and why
@@ -201,4 +219,4 @@ Enable Cloud follow-up with `CURSOR_API_KEY` (official `POST /v1/agents/{id}/run
 
 ## Stop conditions
 
-Stop supervising when the main task is `complete`, the user cancels, or you cannot identify a main session after one clarification.
+Stop supervising when the main task is `complete`, the user cancels, or you cannot identify a main session after one clarification. In `auto` mode, cancel the host wake (`unsubscribe` / `/loop` stop / delete the routine) when you stop.

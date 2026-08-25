@@ -8,7 +8,9 @@
 - main_session_kind: codex-rollout | cursor-cloud | cursor-local | grok-bot | claude-project | grok-build | workspace-only
 - main_session_path_or_url:
 - workspace:
-- check_interval: 10m
+- mode: auto | manual
+- check_interval: 90s | 180s | 600s-fallback
+- last_schedule: scheduled | stopped | fallback | unavailable
 
 ## Goal
 
@@ -18,7 +20,7 @@
 
 ## Status
 
-- phase: identify | search | snapshot | nodes | recover | chore | act | wait | complete
+- phase: identify | search | snapshot | nodes | recover | chore | act | schedule | complete
 - stuck_verdict: healthy | slow | stuck | blocked | complete
 - last_fingerprint:
 - last_snapshot:

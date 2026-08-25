@@ -63,12 +63,15 @@ if [[ ! -f "$DEST/TARGET.md" ]]; then
 - excluded_self_ids:
 - act_backend: cursor-cloud-api | send-to-agent | codex-exec-resume | claude-print-resume | grok-print-resume | none
 - act_last: sent | queued | needs_host_tool | unavailable | skipped
+- mode: auto
+- schedule_host: auto | cursor-cloud | cursor | claude | grok-build | grok-bot | codex
 - identified_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 Implemented kinds: codex-rollout | cursor-cloud | cursor-local | grok-bot | claude-project | grok-build | workspace-only
 If no transcript is reachable or readable, set kind: workspace-only and say that here.
 The worker tree does not have to be a git repo.
 ACT: run scripts/act_session.py after writing DIRECTIVES.md. If the host cannot send, keep DIRECTIVES.md and record unavailable.
+Auto (default): run scripts/auto_tick.py and self-wake. Manual: one tick and stop. Do not sleep 10 minutes.
 EOF
 fi
 

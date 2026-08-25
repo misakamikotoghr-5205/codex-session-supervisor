@@ -68,6 +68,7 @@ def main() -> int:
             return 1
         print("dry-run ok: adapters listed and snapshotted more than Codex rollouts")
         print("act tests: python3 scripts/tests/test_act.py")
+        print("auto tests: python3 scripts/tests/test_auto.py")
         return 0
 
 

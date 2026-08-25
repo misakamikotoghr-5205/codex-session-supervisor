@@ -16,6 +16,7 @@ It does not implement the main feature. It:
 6. If stuck, reads the overview for a remedy first; only then expands the search
 7. Helps the main conversation with **chores** (repro, isolate, directives, side-branch patch)
 8. **ACT**: delivers `DIRECTIVES.md` into the other session and resumes it when paused/idle
+9. Stays in **`auto`** mode: self-wakes for the next tick (not a 10-minute sleep)
 
 This exists because the hosts do not ship a first-party “watch the other live session, log nodes, recover from markdown” skill.
 
@@ -56,7 +57,7 @@ Open a **new** conversation in the same workspace as the main task:
 Use session-supervisor to watch the other in-progress session.
 Main session: <transcript path | session id | Cursor agent URL | "latest other session in this repo">
 Goal: <one sentence>
-Check every 10 minutes.
+Mode: auto (default; self-wake). Use manual for a one-tick drill.
 ```
 
 Host-specific invocations:
@@ -77,6 +78,9 @@ The supervisor creates:
   DIRECTIVES.md        # notes for the main session when stuck
   act-log.jsonl        # every send/resume attempt (secrets redacted)
   PENDING_SEND.json    # when the host must call SendToAgent
+  SCHEDULE.md          # auto / manual wake plan
+  schedule-log.jsonl
+  PENDING_WAKE.json    # subscribe_timer / /loop / routine
   nodes/N00X-*.md
   snapshots/<utc>.md
   chores/
@@ -94,6 +98,7 @@ If no transcript is reachable, set `kind: workspace-only` and supervise from git
 scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
 scripts/act_session.py --kind … --id … --status paused|idle|running --directives .supervisor/<run-id>/DIRECTIVES.md
+scripts/auto_tick.py --mode auto|manual --host auto --kind … --id … --status … --verdict … --directives .supervisor/<run-id>/DIRECTIVES.md
 ```
 
 Layouts and citations: [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md).
@@ -127,6 +132,21 @@ scripts/act_session.py --kind … --id … --status paused|idle|waiting|running 
 
 Enable Cloud follow-up with `CURSOR_API_KEY` (official `POST /v1/agents/{id}/runs`; Cloud MCP cannot send). Codex / Claude / Grok Build use documented headless resume on PATH (`codex exec resume`, `claude -p … --resume`, `grok -p … --resume`). Optional `SUPERVISOR_SEND_HOOK` for Grok Bot automation. Logs: `.supervisor/<run-id>/act-log.jsonl` (`who`, `kind`, `id`, redacted payload, result).
 
+### Auto mode (实时监督)
+
+**`auto` is the default.** That is what makes live supervision run without Hengrui coming back. Each tick snapshots, checks stuck, nudges/resumes a paused worker, persists, then **self-wakes**. It does not `sleep()` for 10 minutes.
+
+| Host | Turn auto on |
+|---|---|
+| Cursor Cloud | `subscribe_timer` with `delaySeconds` (then end the turn) |
+| Cursor IDE | `/loop` |
+| Claude Code | `/loop 1m …` or CronCreate |
+| Grok Build | `/loop 90s …` or `scheduler_create` |
+| Grok Bot | create a **routine**, or `SUPERVISOR_WAKE_HOOK` |
+| Codex | no official CLI timer — hook or 10-minute **fallback record** only |
+
+Cadence: **90s** when stuck/paused, **180s** when healthy. **`manual`** is one tick and stop (drills). Details: [references/auto-mode.md](.agents/skills/session-supervisor/references/auto-mode.md).
+
 If `Read()` refuses `/home/box/agent-data/agent-transcripts`, still run the Python scripts. If those also cannot read the file, use `--kind workspace-only --workspace <worker-root>`. Persist under `.supervisor/<run-id>/` even when the worker tree is not a git repo. Do not require `cursor/session-supervisor-<run-id>`.
 
 `validate_overview.py --strict-search-counts` is **tick 1 only**, after the 24-query sweep. A fresh template must pass without that flag.
@@ -136,6 +156,7 @@ Prove listing locally:
 ```bash
 python3 .agents/skills/session-supervisor/scripts/tests/test_adapters.py
 python3 .agents/skills/session-supervisor/scripts/tests/test_act.py
+python3 .agents/skills/session-supervisor/scripts/tests/test_auto.py
 python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 ```
 
@@ -161,6 +182,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     search-protocol.md
     read-only-contract.md
     session-adapters.md
+    auto-mode.md
     node-detection.md
     stuck-detection.md
     chore-help.md
@@ -170,6 +192,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     list_sessions.py
     snapshot_session.py
     act_session.py
+    auto_tick.py
     fingerprint_progress.py
     validate_overview.py
     adapters/
