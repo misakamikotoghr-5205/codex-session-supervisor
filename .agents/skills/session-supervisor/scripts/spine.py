@@ -16,7 +16,7 @@ from adapters.fill import fill_store  # noqa: E402
 from adapters.history import load_full_history  # noqa: E402
 from adapters.ledger import write_ledger  # noqa: E402
 from adapters.route import align_session, decide_change, write_route  # noqa: E402
-from adapters.store import PAPER_FLOOR, SKILL_FLOOR, connect, floor_status  # noqa: E402
+from adapters.store import PAPER_FLOOR, SKILL_FLOOR, connect, floor_status, note_problem  # noqa: E402
 from adapters.understand import write_understanding  # noqa: E402
 
 
@@ -48,6 +48,8 @@ def main() -> int:
     fill.add_argument("--topic", default="")
     fill.add_argument("--paper-floor", type=int, default=PAPER_FLOOR)
     fill.add_argument("--skill-floor", type=int, default=SKILL_FLOOR)
+    fill.add_argument("--query-budget", type=int, default=0, help="Minimum distinct queries this sweep")
+    fill.add_argument("--problem", default="", help="Recurring problem; raises the query budget")
 
     sub.add_parser("route", help="Write ROUTE.md from the db").add_argument("--run-dir", required=True)
 
@@ -64,6 +66,11 @@ def main() -> int:
     change = sub.add_parser("change", help="Db-first change/rollback")
     change.add_argument("--run-dir", required=True)
     change.add_argument("--problem", required=True)
+    change.add_argument(
+        "--no-fill",
+        action="store_true",
+        help="Do not expand into web corpora when the local db has no support",
+    )
 
     sub.add_parser("ledger", help="Write LEDGER.md and split node mds").add_argument("--run-dir", required=True)
 
@@ -92,14 +99,32 @@ def main() -> int:
             conn.close()
         return 0
     if args.cmd == "fill":
+        query_budget = args.query_budget
+        extra_papers = 0
+        extra_skills = 0
+        if args.problem:
+            conn = connect(run_dir)
+            try:
+                quota = note_problem(conn, args.problem)
+                conn.commit()
+            finally:
+                conn.close()
+            query_budget = max(query_budget, quota["queries"])
+            extra_papers = quota["papers"]
+            extra_skills = quota["skills"]
         payload = fill_store(
             run_dir,
-            topic=args.topic,
+            topic=args.topic or args.problem,
+            problem=args.problem,
             paper_floor=args.paper_floor,
             skill_floor=args.skill_floor,
+            query_budget=query_budget,
+            min_new_papers=extra_papers,
+            min_new_skills=extra_skills,
+            sweep="expansion" if query_budget else "initial",
         )
         _print(payload, args.json)
-        return 0 if payload.get("floor_met") or payload.get("gaps") else 1
+        return 0 if payload.get("floor_met") or payload.get("gaps") or payload.get("queries_this_fill") else 1
     if args.cmd == "route":
         _print(write_route(run_dir, run_id=run_dir.name), args.json)
         return 0
@@ -119,7 +144,10 @@ def main() -> int:
         )
         return 0
     if args.cmd == "change":
-        _print(decide_change(run_dir, args.problem), args.json)
+        _print(
+            decide_change(run_dir, args.problem, do_fill=not args.no_fill),
+            args.json,
+        )
         return 0
     if args.cmd == "ledger":
         _print(write_ledger(run_dir, run_id=run_dir.name), args.json)

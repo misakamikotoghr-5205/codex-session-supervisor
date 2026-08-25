@@ -81,6 +81,14 @@ CREATE TABLE IF NOT EXISTS problems (
   last_utc TEXT,
   last_quota INTEGER
 );
+CREATE TABLE IF NOT EXISTS cursors (
+  family TEXT NOT NULL,
+  corpus TEXT NOT NULL,
+  query TEXT NOT NULL,
+  next_offset INTEGER NOT NULL DEFAULT 0,
+  exhausted INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(family, corpus, query)
+);
 """
 
 
@@ -376,6 +384,38 @@ def list_items(conn: sqlite3.Connection, kind: str | None = None) -> list[dict[s
 
 def list_queries(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(r) for r in conn.execute("SELECT * FROM queries ORDER BY id").fetchall()]
+
+
+def get_cursor(
+    conn: sqlite3.Connection, family: str, corpus: str, query: str
+) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT next_offset, exhausted FROM cursors WHERE family=? AND corpus=? AND query=?",
+        (family, corpus, query),
+    ).fetchone()
+    if not row:
+        return {"next_offset": 0, "exhausted": False}
+    return {"next_offset": int(row["next_offset"]), "exhausted": bool(row["exhausted"])}
+
+
+def set_cursor(
+    conn: sqlite3.Connection,
+    family: str,
+    corpus: str,
+    query: str,
+    next_offset: int,
+    exhausted: bool = False,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO cursors(family, corpus, query, next_offset, exhausted)
+        VALUES(?, ?, ?, ?, ?)
+        ON CONFLICT(family, corpus, query) DO UPDATE SET
+          next_offset=excluded.next_offset,
+          exhausted=excluded.exhausted
+        """,
+        (family, corpus, query, int(next_offset), 1 if exhausted else 0),
+    )
 
 
 def seed_items(conn: sqlite3.Connection, rows: Iterable[dict[str, Any]]) -> int:

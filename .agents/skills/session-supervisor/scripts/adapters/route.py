@@ -229,29 +229,36 @@ def align_session(
         conn.close()
 
 
+def _record_change(conn, dest: Path, problem: str, hits: list[dict[str, Any]], why: str) -> None:
+    upsert_milestone(
+        conn,
+        "M-change",
+        f"Change/rollback: {problem}",
+        "planned",
+        node_id="N-change",
+        why=why,
+        cited=",".join(h.get("url") or "" for h in hits[:5]),
+    )
+    conn.commit()
+    write_route(dest)
+
+
 def decide_change(
     run_dir: Path,
     problem: str,
     web_hits: list[dict[str, Any]] | None = None,
+    do_fill: bool = False,
+    fetchers=None,
+    topic: str = "",
 ) -> dict[str, Any]:
-    """Local database first. Web only if the db does not support the change."""
+    """Local database first. Web fill only if the db does not support the change."""
     dest = Path(run_dir)
     conn = connect(dest)
     try:
         quota = note_problem(conn, problem)
         hits = search_support(conn, problem)
         if hits:
-            upsert_milestone(
-                conn,
-                "M-change",
-                f"Change/rollback: {problem}",
-                "planned",
-                node_id="N-change",
-                why="supported by local database",
-                cited=",".join(h["url"] for h in hits[:5]),
-            )
-            conn.commit()
-            write_route(dest)
+            _record_change(conn, dest, problem, hits, "supported by local database")
             return {
                 "source": "db",
                 "supported": True,
@@ -261,14 +268,60 @@ def decide_change(
                 "executed": True,
             }
         if web_hits:
+            from .store import seed_items
+
+            seeded = [
+                {
+                    "kind": h.get("kind") or "paper",
+                    "url": h["url"],
+                    "title": h.get("title") or h["url"],
+                    "summary": h.get("summary") or h.get("title") or "",
+                    "purpose": h.get("purpose") or "recovery: web hit for route change",
+                    "serves": h.get("serves") or "N-change",
+                    "source_query": problem,
+                    "corpus": h.get("corpus") or "web",
+                }
+                for h in web_hits
+                if h.get("url")
+            ]
+            if seeded:
+                seed_items(conn, seeded)
+            _record_change(conn, dest, problem, web_hits, "supported after web rows were logged")
             return {
                 "source": "web",
-                "supported": bool(web_hits),
-                "web_needed": True,
+                "supported": True,
+                "web_needed": False,
                 "hits": web_hits,
                 "quota": quota,
-                "executed": bool(web_hits),
+                "executed": True,
             }
+        fill_status = None
+        if do_fill:
+            from .fill import fill_store
+
+            conn.commit()
+            fill_status = fill_store(
+                dest,
+                topic=topic or problem,
+                problem=problem,
+                query_budget=quota["queries"],
+                min_new_papers=quota["papers"],
+                min_new_skills=quota["skills"],
+                fetchers=fetchers,
+                sweep="expansion",
+            )
+            hits = search_support(conn, problem)
+            if hits:
+                _record_change(conn, dest, problem, hits, "supported after expanded web fill")
+                return {
+                    "source": "web",
+                    "supported": True,
+                    "web_needed": False,
+                    "hits": hits,
+                    "quota": quota,
+                    "executed": True,
+                    "fill": fill_status,
+                }
         conn.commit()
         return {
             "source": "none",
@@ -277,6 +330,7 @@ def decide_change(
             "hits": [],
             "quota": quota,
             "executed": False,
+            "fill": fill_status,
         }
     finally:
         conn.close()

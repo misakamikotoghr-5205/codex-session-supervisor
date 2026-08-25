@@ -15,7 +15,12 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from adapters.act import ActRequest, ActResult  # noqa: E402
-from adapters.fill import fill_store  # noqa: E402
+from adapters.fill import (  # noqa: E402
+    expand_queries,
+    fill_store,
+    parse_semantic_scholar,
+    parse_skill_index,
+)
 from adapters.history import load_full_history  # noqa: E402
 from adapters.ledger import render_split_md, write_ledger  # noqa: E402
 from adapters.route import align_session, decide_change, write_route  # noqa: E402
@@ -25,7 +30,9 @@ from adapters.store import (  # noqa: E402
     connect,
     expansion_quota,
     floor_status,
+    get_cursor,
     list_items,
+    list_queries,
     note_problem,
     seed_items,
     upsert_item,
@@ -160,6 +167,8 @@ class SpineTests(unittest.TestCase):
         self.assertGreaterEqual(status["papers_in_db"], 12)
         self.assertGreaterEqual(status["skills_in_db"], 12)
         self.assertEqual(status["papers_remaining"], 0)
+        self.assertTrue((self.run / "SEARCH_LOG.md").is_file())
+        self.assertIn("distinct_queries:", (self.run / "SEARCH_LOG.md").read_text(encoding="utf-8"))
         conn = connect(self.run)
         found = conn.execute(
             "SELECT title FROM items WHERE url=?",
@@ -346,6 +355,56 @@ class SpineTests(unittest.TestCase):
         self.assertGreater(third["queries"], second["queries"])
         self.assertGreater(expansion_quota(2)["queries"], 16)
         self.assertGreaterEqual(second["papers"], 8)
+        seen: list[str] = []
+
+        seq = [0]
+
+        def tracking(kind: str):
+            def fetch(query: str, offset: int, limit: int) -> dict:
+                seq[0] += 1
+                seen.append(query)
+                return {
+                    "hits": [
+                        {
+                            "kind": kind,
+                            "url": f"https://example.test/exp/{kind}/{seq[0]}",
+                            "title": f"{kind} {query}",
+                            "corpus": "fake",
+                            "summary": "recovery rollback parser node",
+                            "purpose": "recovery: expanded search row",
+                        }
+                    ],
+                    "total": 10_000,
+                    "gap": "",
+                }
+
+            return fetch
+
+        first_fill = fill_store(
+            self.run,
+            topic="parser",
+            problem="same Read error",
+            query_budget=32,
+            min_new_papers=8,
+            min_new_skills=8,
+            page_size=1,
+            max_pages=1,
+            paper_floor=10_000,
+            skill_floor=10_000,
+            fetchers={
+                "arxiv": tracking("paper"),
+                "openalex": tracking("paper"),
+                "s2": tracking("paper"),
+                "github": tracking("skill"),
+                "skills-sh": tracking("skill"),
+                "claudskills": tracking("skill"),
+            },
+            queries=expand_queries("parser", 32, problem="same Read error"),
+        )
+        self.assertGreaterEqual(first_fill["queries_this_fill"], 32)
+        self.assertGreater(first_fill["queries_this_fill"], 16)
+        self.assertGreaterEqual(first_fill["papers_added"], 1)
+        self.assertGreaterEqual(len(seen), 32)
 
     def test_ledger_tags_and_split_md_pros_cons(self) -> None:
         write_route(self.run)
@@ -425,6 +484,130 @@ class SpineTests(unittest.TestCase):
         counts = json.loads(status)
         self.assertEqual(counts["paper_floor"], 500)
         self.assertEqual(counts["skill_floor"], 500)
+
+    def test_cited_corpora_parsers_do_not_invent_rows(self) -> None:
+        papers = parse_semantic_scholar(
+            {
+                "total": 1,
+                "data": [
+                    {
+                        "paperId": "abc",
+                        "title": "A method",
+                        "url": "https://www.semanticscholar.org/paper/abc",
+                        "abstract": "how to recover",
+                    },
+                    {"paperId": "", "title": "no url"},
+                ],
+            }
+        )
+        self.assertEqual(len(papers), 1)
+        self.assertEqual(papers[0]["corpus"], "s2")
+        self.assertTrue(papers[0]["url"].startswith("https://"))
+        skills = parse_skill_index(
+            {
+                "data": [
+                    {
+                        "name": "watchdog",
+                        "url": "https://claudskills.com/skills/watchdog/",
+                        "description": "supervise a stuck session",
+                    },
+                    {"name": "no-url"},
+                ]
+            },
+            corpus="claudskills",
+        )
+        self.assertEqual(len(skills), 1)
+        self.assertEqual(skills[0]["corpus"], "claudskills")
+        empty = parse_skill_index({"data": []}, corpus="skills-sh")
+        self.assertEqual(empty, [])
+
+    def test_fill_resumes_from_cursor_not_page_zero(self) -> None:
+        offsets: list[int] = []
+
+        def fetch(query: str, offset: int, limit: int) -> dict:
+            offsets.append(offset)
+            return {
+                "hits": [
+                    {
+                        "kind": "paper",
+                        "url": f"https://example.test/resume/{offset}",
+                        "title": f"p{offset}",
+                        "corpus": "fake",
+                        "summary": "page",
+                        "purpose": "diagnose: resume",
+                    }
+                ],
+                "total": 10_000,
+                "gap": "",
+            }
+
+        fill_store(
+            self.run,
+            paper_floor=100,
+            skill_floor=0,
+            page_size=1,
+            max_pages=1,
+            fetchers={"arxiv": fetch},
+            queries=[{"family": "paper", "corpus": "arxiv", "query": "parser"}],
+        )
+        self.assertEqual(offsets, [0])
+        conn = connect(self.run)
+        cur = get_cursor(conn, "paper", "arxiv", "parser")
+        conn.close()
+        self.assertEqual(cur["next_offset"], 1)
+        fill_store(
+            self.run,
+            paper_floor=100,
+            skill_floor=0,
+            page_size=1,
+            max_pages=1,
+            fetchers={"arxiv": fetch},
+            queries=[{"family": "paper", "corpus": "arxiv", "query": "parser"}],
+        )
+        self.assertEqual(offsets, [0, 1])
+
+    def test_change_fill_uses_web_after_db_miss(self) -> None:
+        def fetch(query: str, offset: int, limit: int) -> dict:
+            return {
+                "hits": [
+                    {
+                        "kind": "paper",
+                        "url": f"https://example.test/web/{query}",
+                        "title": f"xyzzy recovery {query}",
+                        "corpus": "fake",
+                        "summary": "unseen exotic failure xyzzy rollback",
+                        "purpose": "recovery: web fill after db miss",
+                    }
+                ],
+                "total": 1,
+                "gap": "",
+            }
+
+        result = decide_change(
+            self.run,
+            "unseen exotic failure xyzzy",
+            do_fill=True,
+            fetchers={
+                "arxiv": fetch,
+                "openalex": fetch,
+                "s2": fetch,
+                "github": fetch,
+                "skills-sh": fetch,
+                "claudskills": fetch,
+            },
+        )
+        self.assertEqual(result["source"], "web")
+        self.assertTrue(result["supported"])
+        self.assertFalse(result["web_needed"])
+        self.assertGreaterEqual(result["quota"]["queries"], 32)
+
+    def test_expand_queries_meets_budget(self) -> None:
+        first = expand_queries("parser", 32)
+        second = expand_queries("parser", 64)
+        self.assertGreaterEqual(len(first), 32)
+        self.assertGreater(len(second), len(first))
+        keys = {(q["family"], q["corpus"], q["query"]) for q in first}
+        self.assertEqual(len(keys), len(first))
 
 
 if __name__ == "__main__":

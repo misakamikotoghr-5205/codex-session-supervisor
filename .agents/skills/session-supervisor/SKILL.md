@@ -118,10 +118,10 @@ scripts/spine.py align --run-dir .supervisor/<run-id> --posture on-route|deviate
 
 ### 7. Change / rollback (strict order)
 
-1. Search the **local database** (`scripts/spine.py change --problem "…"`).
+1. Search the **local database** (`scripts/spine.py change --problem "…"`). That command fills from cited web corpora when the db has no support.
 2. If the db supports it, update `ROUTE.md` + milestone records and send the directive.
-3. If the db does not support it, search the web and insert real rows.
-4. If the **same problem repeats**, expand search volume (`32 × 2^(n-1)` queries). Never sit at the old 16-query expansion.
+3. If the db does not support it, the expanded fill inserts real rows (gaps stay gaps).
+4. If the **same problem repeats**, expand search volume (`32 × 2^(n-1)` queries, more kept rows). Never sit at the old 16-query expansion. `fill --problem` raises the same quota.
 
 ### 8. Master vs split (统计标签，分而治)
 

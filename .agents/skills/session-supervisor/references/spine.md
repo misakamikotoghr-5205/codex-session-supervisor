@@ -37,7 +37,7 @@ scripts/spine.py align --run-dir .supervisor/<run-id> --posture on-route|deviate
 
 ## 6. Change / rollback
 
-Local db first, then web. Recurring problems increase the search quota.
+Local db first, then an expanded web fill. Recurring problems increase the search quota (`32 × 2^(n-1)`). Fill resumes page offsets across auto ticks.
 
 ```text
 scripts/spine.py change --run-dir .supervisor/<run-id> --problem "rollback the parser node"

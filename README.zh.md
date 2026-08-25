@@ -153,7 +153,7 @@ Cloud 跟进需要 `CURSOR_API_KEY`（官方 `POST /v1/agents/{id}/runs`；Cloud
 
 如果宿主 `Read()` 拒绝 `/home/box/agent-data/agent-transcripts`，仍要跑 Python 脚本。脚本也读不到时用 `--kind workspace-only --workspace <worker-root>`。即使 worker 目录不是 git 仓库，也只写 `.supervisor/<run-id>/`，不要要求 `cursor/session-supervisor-<run-id>`。
 
-第一阶段硬底线是 `store.sqlite` 里 **500 篇论文 + 500 个 skill**（可分页，ROUTE 写剩余量）。不要编造行。空白模板不要带 `--strict-search-counts`。
+第一阶段硬底线是 `store.sqlite` 里 **500 篇论文 + 500 个 skill**（arXiv / OpenAlex / Semantic Scholar / GitHub `SKILL.md` / skills.sh / claudskills 分页；ROUTE 写剩余量）。后续 tick 从上次 offset 续抓。同一问题重复会加大检索量。不要编造行。空白模板不要带 `--strict-search-counts`。
 
 本地验证列举：
 

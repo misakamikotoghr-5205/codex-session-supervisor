@@ -25,7 +25,9 @@ Dedup by `(kind, url)`. Log every query. Failed fetches are **gaps**, not padded
 
 A **distinct query** changes the terms, corpus, or page offset. Re-running the same string at the same offset does not count as new.
 
-If a corpus is unreachable, log the gap and try another cited corpus (arXiv, OpenAlex, Semantic Scholar, GitHub `SKILL.md`). Do not shrink the floor. `ROUTE.md` must show `papers_in_db` / `skills_in_db` / remaining.
+If a corpus is unreachable, log the gap and try another cited corpus (arXiv, OpenAlex, Semantic Scholar, GitHub `SKILL.md`, skills.sh, claudskills). Do not shrink the floor. `ROUTE.md` must show `papers_in_db` / `skills_in_db` / remaining.
+
+Later auto ticks **resume** each `(family, corpus, query)` from `cursors.next_offset`. They do not restart at page 0.
 
 ## Cited corpora (batch / paginate)
 
@@ -33,12 +35,15 @@ Papers:
 
 - arXiv API: `http://export.arxiv.org/api/query` (`start`, `max_results`)
 - OpenAlex: `https://api.openalex.org/works`
-- Semantic Scholar graph search when a key exists
+- Semantic Scholar: `https://api.semanticscholar.org/graph/v1/paper/search` (`offset`, `limit`; `SEMANTIC_SCHOLAR_API_KEY` / `S2_API_KEY` optional)
 
 Skills:
 
 - GitHub code search: `filename:SKILL.md` (needs `GITHUB_TOKEN` / `GH_TOKEN` or the request is a logged gap)
-- agentskills.io / awesome-agent-skills lists when reachable
+- skills.sh registry: `https://skills.sh/api/skills` when reachable
+- claudskills catalog: `https://claudskills.com/api/v1/skills` when reachable
+
+`scripts/spine.py fill` writes `SEARCH_LOG.md` from the query table. 429/404/503 are gaps.
 
 Do not invent a paper or skill to hit 500. A first complete batch that reaches the floor can write the preliminary route. Until then the route report still writes remaining counts.
 
@@ -61,8 +66,8 @@ Every kept paper and skill gets exactly one primary purpose:
 
 1. Query the **local database** (`scripts/spine.py change --problem "…"`).
 2. If a kept row supports the change, update `ROUTE.md` and send the directive.
-3. If the db does not support it, search the web and log new rows.
-4. If the **same problem repeats**, raise the quota. Never stay at the old 16-query expansion.
+3. If the db does not support it, `change` runs an expanded web fill (`query_budget` from the problem quota) and logs real rows.
+4. If the **same problem repeats**, raise the quota (`32 × 2^(n-1)` queries, more kept rows). Never stay at the old 16-query expansion. Use `scripts/spine.py fill --problem "…"` to expand without deciding the route.
 
 ## Anti-patterns
 

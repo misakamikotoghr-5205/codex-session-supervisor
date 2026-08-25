@@ -153,7 +153,7 @@ Cadence: **90s** when stuck/paused, **180s** when healthy. **`manual`** is one t
 
 If `Read()` refuses `/home/box/agent-data/agent-transcripts`, still run the Python scripts. If those also cannot read the file, use `--kind workspace-only --workspace <worker-root>`. Persist under `.supervisor/<run-id>/` even when the worker tree is not a git repo. Do not require `cursor/session-supervisor-<run-id>`.
 
-The first-phase floor is **500 papers + 500 skills** in `store.sqlite` (batched; remaining counts go in `ROUTE.md`). Do not invent rows. `validate_overview.py --strict-search-counts` is leftover and must not be used on a fresh template.
+The first-phase floor is **500 papers + 500 skills** in `store.sqlite` (batched across arXiv, OpenAlex, Semantic Scholar, GitHub `SKILL.md`, skills.sh, and claudskills; remaining counts go in `ROUTE.md`). Later ticks resume page offsets. Recurring problems raise the query budget. Do not invent rows. `validate_overview.py --strict-search-counts` is leftover and must not be used on a fresh template.
 
 Prove listing locally:
 
