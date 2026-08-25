@@ -1,90 +1,18 @@
 #!/usr/bin/env python3
-"""Read-only snapshot of a Codex rollout or a workspace fallback."""
+"""Read-only snapshot of a session transcript or a workspace fallback."""
 
 from __future__ import annotations
 
 import argparse
-import json
-import re
-import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
-SECRET_RE = re.compile(
-    r"(api[_-]?key|token|secret|password|authorization|bearer)\s*[:=]\s*\S+",
-    re.I,
-)
-
-
-def redact(text: str) -> str:
-    return SECRET_RE.sub(r"\1: [redacted]", text)
-
-
-def git_fingerprint(cwd: Path) -> dict:
-    def run(args: list[str]) -> str:
-        try:
-            out = subprocess.check_output(args, cwd=cwd, stderr=subprocess.DEVNULL)
-            return out.decode("utf-8", "replace").strip()
-        except (subprocess.CalledProcessError, FileNotFoundError, OSError):
-            return ""
-
-    return {
-        "head": run(["git", "rev-parse", "HEAD"]),
-        "status": run(["git", "status", "--porcelain"]),
-        "diffstat": run(["git", "diff", "--stat"]),
-        "last_commit": run(["git", "log", "-1", "--oneline"]),
-    }
-
-
-def iter_jsonl(path: Path):
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                yield json.loads(line)
-            except json.JSONDecodeError:
-                continue
-
-
-def summarize_rollout(path: Path, tail: int) -> dict:
-    events: list[str] = []
-    errors: list[str] = []
-    tools: list[str] = []
-    last_user = ""
-    last_assistant = ""
-    count = 0
-    for rec in iter_jsonl(path):
-        count += 1
-        typ = rec.get("type")
-        payload = rec.get("payload") or {}
-        text = ""
-        if typ == "event_msg":
-            text = payload.get("message") or payload.get("text") or ""
-            et = payload.get("type") or ""
-            if et in ("user_message", "user_prompt") and text:
-                last_user = text
-            if et in ("agent_message", "assistant_message") and text:
-                last_assistant = text
-            if et in ("error", "tool_error") or "error" in et:
-                errors.append(redact(" ".join(str(text).split())[:240]))
-        if typ == "response_item":
-            inner = payload.get("payload") or payload
-            name = inner.get("name") or inner.get("type") or ""
-            if name:
-                tools.append(str(name))
-        if text:
-            events.append(redact(" ".join(str(text).split())[:200]))
-    return {
-        "event_count": count,
-        "last_user": redact(" ".join(last_user.split())[:400]),
-        "last_assistant": redact(" ".join(last_assistant.split())[:400]),
-        "recent_events": events[-tail:],
-        "recent_tools": tools[-tail:],
-        "errors": errors[-10:],
-    }
+from adapters import TARGET_KINDS, detect_kind, git_fingerprint, snapshot_summary  # noqa: E402
 
 
 def render(md: dict) -> str:
@@ -92,10 +20,20 @@ def render(md: dict) -> str:
         f"# Snapshot {md['utc']}",
         "",
         f"- target: {md['target']}",
+        f"- kind: {md.get('kind') or 'workspace-only'}",
         f"- workspace: {md['workspace']}",
         f"- git_head: {md['git']['head'] or '-'}",
         f"- last_commit: {md['git']['last_commit'] or '-'}",
-        "",
+    ]
+    if md.get("running"):
+        lines.append("- running: yes (observe only; do not hijack)")
+    if md.get("status"):
+        lines.append(f"- status: {md['status']}")
+    if md.get("note"):
+        lines += ["", md["note"], ""]
+    else:
+        lines.append("")
+    lines += [
         "## Last user intent",
         "",
         md.get("last_user") or "_none_",
@@ -122,7 +60,14 @@ def render(md: dict) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Read-only snapshot of a session.")
-    parser.add_argument("--rollout", help="Path to Codex rollout JSONL")
+    parser.add_argument("--rollout", help="Deprecated alias for --path (Codex rollout JSONL)")
+    parser.add_argument("--path", help="Transcript file, session directory, or cloud dump")
+    parser.add_argument(
+        "--kind",
+        default="auto",
+        choices=["auto", *TARGET_KINDS],
+        help="Adapter kind. auto sniffs the path.",
+    )
     parser.add_argument("--workspace", default=".", help="Git workspace to fingerprint")
     parser.add_argument("--out", help="Write markdown to this path")
     parser.add_argument("--tail", type=int, default=12)
@@ -130,9 +75,24 @@ def main() -> int:
 
     workspace = Path(args.workspace).resolve()
     utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    target_path = args.path or args.rollout
+    path = Path(target_path) if target_path else None
+    kind = args.kind
+    if kind == "auto":
+        if path is None:
+            kind = "workspace-only"
+        else:
+            kind = detect_kind(path)
+            if args.rollout and kind == "workspace-only":
+                kind = "codex-rollout"
+
+    if path is not None and kind != "workspace-only" and not path.exists():
+        raise SystemExit(f"session path not found: {path}")
+
     summary = {
         "utc": utc,
-        "target": args.rollout or "workspace-only",
+        "target": str(path) if path else "workspace-only",
+        "kind": kind,
         "workspace": str(workspace),
         "git": git_fingerprint(workspace),
         "last_user": "",
@@ -140,11 +100,12 @@ def main() -> int:
         "recent_tools": [],
         "errors": [],
     }
-    if args.rollout:
-        path = Path(args.rollout)
-        if not path.is_file():
-            raise SystemExit(f"rollout not found: {path}")
-        summary.update(summarize_rollout(path, args.tail))
+    summary.update(snapshot_summary(path, kind, args.tail))
+    summary["utc"] = utc
+    summary["workspace"] = str(workspace)
+    summary["git"] = git_fingerprint(workspace)
+    if path is not None:
+        summary["target"] = str(path)
 
     text = render(summary)
     if args.out:

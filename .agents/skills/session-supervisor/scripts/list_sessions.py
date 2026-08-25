@@ -1,130 +1,102 @@
 #!/usr/bin/env python3
-"""List Codex rollout sessions read-only. Never writes session files."""
+"""List coding-agent sessions read-only. Never writes session files."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
-from datetime import datetime, timezone
+import sys
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
-def sessions_root() -> Path:
-    home = os.environ.get("CODEX_HOME") or os.environ.get("CODEX_SESSIONS_DIR")
-    if home:
-        p = Path(home)
-        if p.name == "sessions" or (p / "rollout-dummy").parent.exists():
-            if (p / "sessions").is_dir():
-                return p / "sessions"
-            return p
-        return p / "sessions"
-    return Path.home() / ".codex" / "sessions"
-
-
-def first_jsonl_records(path: Path, limit: int = 40) -> list[dict]:
-    rows: list[dict] = []
-    try:
-        with path.open("r", encoding="utf-8", errors="replace") as fh:
-            for i, line in enumerate(fh):
-                if i >= limit:
-                    break
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rows.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    except OSError:
-        return []
-    return rows
+from adapters import TARGET_KINDS, list_sessions  # noqa: E402
+from adapters.claude_code import claude_root  # noqa: E402
+from adapters.codex import sessions_root as codex_root  # noqa: E402
+from adapters.cursor_cloud import cloud_dump_root  # noqa: E402
+from adapters.cursor_local import cursor_project_roots  # noqa: E402
+from adapters.grok_agent import grok_agent_roots  # noqa: E402
+from adapters.grok_build import sessions_root as grok_root  # noqa: E402
 
 
-def extract_meta(path: Path) -> dict:
-    records = first_jsonl_records(path)
-    meta: dict = {
-        "path": str(path),
-        "mtime": datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z"),
-        "bytes": path.stat().st_size,
-        "id": path.stem,
-        "cwd": "",
-        "source": "",
-        "first_user_intent": "",
-        "parent_thread_id": "",
+def discovery_roots() -> dict[str, list[str]]:
+    return {
+        "codex-rollout": [str(codex_root())],
+        "claude-code": [str(claude_root())],
+        "cursor-local": [str(path) for path in cursor_project_roots()],
+        "cursor-cloud": [str(cloud_dump_root())],
+        "grok-build": [str(grok_root())],
+        "grok-agent": [str(path) for path in grok_agent_roots()],
     }
-    for rec in records:
-        typ = rec.get("type")
-        payload = rec.get("payload") or {}
-        if typ == "session_meta":
-            meta["id"] = payload.get("id") or meta["id"]
-            meta["cwd"] = payload.get("cwd") or ""
-            source = payload.get("source")
-            if isinstance(source, dict):
-                meta["source"] = "subagent"
-            else:
-                meta["source"] = source or ""
-            meta["parent_thread_id"] = payload.get("parent_thread_id") or ""
-        if not meta["first_user_intent"]:
-            text = ""
-            if typ == "event_msg" and payload.get("type") in (
-                "user_message",
-                "user_prompt",
-            ):
-                text = payload.get("message") or payload.get("text") or ""
-            if typ == "response_item":
-                inner = payload.get("payload") or payload
-                if inner.get("role") == "user":
-                    content = inner.get("content")
-                    if isinstance(content, str):
-                        text = content
-                    elif isinstance(content, list):
-                        text = " ".join(
-                            str(part.get("text", ""))
-                            for part in content
-                            if isinstance(part, dict)
-                        )
-            if text and "environment_context" not in text:
-                meta["first_user_intent"] = " ".join(text.split())[:240]
-    return meta
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="List Codex sessions (read-only).")
-    parser.add_argument("--cwd-contains", default="", help="Filter by session cwd")
+    parser = argparse.ArgumentParser(
+        description="List Codex, Cursor, Claude Code, and Grok sessions (read-only)."
+    )
+    parser.add_argument("--cwd-contains", default="", help="Filter by cwd, path, id, or intent")
     parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--kind",
+        action="append",
+        dest="kinds",
+        choices=list(TARGET_KINDS),
+        help="Repeatable. Default: every implemented adapter except workspace-only.",
+    )
+    parser.add_argument(
+        "--exclude-id",
+        action="append",
+        dest="exclude_ids",
+        default=[],
+        help="Skip this supervisor session id/path",
+    )
     args = parser.parse_args()
 
-    root = sessions_root()
-    files = sorted(root.glob("**/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
-    rows = []
-    for path in files:
-        row = extract_meta(path)
-        if args.cwd_contains and args.cwd_contains not in (row.get("cwd") or ""):
-            continue
-        rows.append(row)
-        if len(rows) >= args.limit:
-            break
+    kinds = args.kinds
+    if kinds == ["workspace-only"]:
+        rows = []
+    else:
+        rows = list_sessions(
+            kinds=kinds,
+            cwd_contains=args.cwd_contains,
+            limit=args.limit,
+            exclude_ids=args.exclude_ids,
+        )
+    roots = discovery_roots()
 
     if args.json:
-        print(json.dumps({"root": str(root), "sessions": rows}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "roots": roots,
+                    "kinds": kinds or [k for k in TARGET_KINDS if k != "workspace-only"],
+                    "sessions": [row.to_dict() for row in rows],
+                    "workspace_fallback": not rows,
+                },
+                indent=2,
+            )
+        )
         return 0
 
-    if not root.is_dir():
-        print(f"no sessions directory: {root}")
-        return 0
+    print("discovery roots:")
+    for kind, paths in roots.items():
+        if kinds and kind not in kinds:
+            continue
+        for path in paths:
+            print(f"  {kind}: {path}")
     if not rows:
-        print(f"no rollout sessions under {root}")
+        print("no adapter sessions found; degrade to workspace-only and say so in TARGET.md")
         return 0
     for row in rows:
+        running = " running=do-not-hijack" if row.extra.get("running") else ""
         print(
-            f"{row['mtime']}  {row['id']}\n"
-            f"  source={row['source'] or '-'} cwd={row['cwd'] or '-'}\n"
-            f"  intent={row['first_user_intent'] or '-'}\n"
-            f"  path={row['path']}"
+            f"{row.mtime}  {row.kind}  {row.id}{running}\n"
+            f"  source={row.source or '-'} cwd={row.cwd or '-'}\n"
+            f"  intent={row.first_user_intent or '-'}\n"
+            f"  path={row.path}"
         )
     return 0
 

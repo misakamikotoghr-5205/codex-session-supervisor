@@ -47,7 +47,7 @@ if [[ ! -f "$DEST/TARGET.md" ]]; then
   cat > "$DEST/TARGET.md" <<EOF
 # Target
 
-- kind:
+- kind: # codex-rollout | cursor-cloud | cursor-local | claude-code | grok-build | grok-agent | workspace-only
 - id:
 - path_or_url:
 - cwd:

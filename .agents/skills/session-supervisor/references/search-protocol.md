@@ -47,7 +47,7 @@ Keep a paper only if you can write a purpose that a later stuck-tick could act o
 
 ### Skills (8 queries)
 
-Cover Codex, Cursor, Claude, and generic `SKILL.md` repos. Use at least three of:
+Cover Codex, Cursor, Claude Code, Grok, and generic `SKILL.md` repos. Use at least three of:
 
 - GitHub code search for `SKILL.md`
 - `github.com/topics/agent-skills` / `cursor-skills`
@@ -59,7 +59,7 @@ Templates:
 1. `SKILL.md <domain>`
 2. `SKILL.md long-running OR supervisor OR watchdog`
 3. `site:github.com .agents/skills <stack>`
-4. `codex skill <failure-mode>`
+4. `codex OR claude OR grok skill <failure-mode>`
 5. `cursor skill progress.md checkpoint`
 6. `agent-loop-skill OR long-task-coordinator OR planning-with-files`
 7. `<library> skill eval OR reproduce OR bisect`

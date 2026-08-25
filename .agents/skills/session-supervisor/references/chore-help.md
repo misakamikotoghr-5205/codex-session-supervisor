@@ -26,7 +26,7 @@ Do the smallest thing that unblocks the main session:
 - Rewriting the feature the main session is mid-implementing
 - `git reset --hard` on the main session's branch
 - Force-push
-- Closing, cancelling, or resuming the main session as yourself
+- Closing, cancelling, or resuming the main session as yourself (`codex resume`, `claude --resume`, `grok --resume`)
 - Follow-up into a still-running Cloud Agent (409 / busy)
 - Committing secrets
 - "Helpful" refactors

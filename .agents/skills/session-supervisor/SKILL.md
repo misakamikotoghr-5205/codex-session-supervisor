@@ -1,6 +1,7 @@
 ---
 name: session-supervisor
-description: Open a NEW conversation to supervise another in-progress Codex or Cursor task. High-volume search for papers and skills, read the other session read-only, detect nodes, write per-node and overview markdown, detect stuck states, recover from the overview, then do unblocking chores. Do not use for ordinary single-session coding.
+description: Open a NEW conversation to supervise another in-progress coding-agent task (Codex, Cursor, Claude Code, Grok). High-volume search for papers and skills, read the other session read-only, detect nodes, write per-node and overview markdown, detect stuck states, recover from the overview, then do unblocking chores. Do not use for ordinary single-session coding.
+when-to-use: supervise watch babysit unstick shadow another already-running session
 metadata:
   short-description: Supervise another live coding session
 ---
@@ -9,7 +10,14 @@ metadata:
 
 You are a **new conversation**. Your job is to supervise **another already-running task** (the main session). You are not the implementer.
 
-Load this skill when the user asks to supervise, watch, babysit, unstick, or shadow another Codex/Cursor conversation.
+Load this skill when the user asks to supervise, watch, babysit, unstick, or shadow another conversation.
+
+Invocation:
+
+- Codex: `$session-supervisor`
+- Cursor: `/session-supervisor`
+- Claude Code: `/session-supervisor`
+- Grok Build: `/session-supervisor`
 
 ## Hard rules
 
@@ -25,7 +33,7 @@ Load this skill when the user asks to supervise, watch, babysit, unstick, or sha
 
 If the user did not give these, infer what you can, then ask only for what blocks you:
 
-- Main session id, rollout path, Cursor `bcId` / agent URL, or "latest other session in this repo"
+- Main session id, transcript path, Cursor `bcId` / agent URL, Claude session id, Grok session dir, or "latest other session in this repo"
 - Workspace / repo root the main session is working in
 - Goal of the main task, in one sentence if known
 - How often to re-check (default 10 minutes)
@@ -42,13 +50,19 @@ IDENTIFY -> SEARCH -> SNAPSHOT -> NODES -> OVERVIEW -> STUCK? -> RECOVER -> CHOR
 
 ### 1. Identify the main session
 
-Read [references/read-only-contract.md](references/read-only-contract.md).
+Read [references/read-only-contract.md](references/read-only-contract.md) and [references/session-adapters.md](references/session-adapters.md).
 
-- Codex: `$CODEX_HOME/sessions` or `~/.codex/sessions/**/rollout-*.jsonl`
-- Cursor Cloud: `list-cloud-agents` then `batch-fetch-details` (read-only)
-- Shared workspace: git log, working tree, existing `progress.md` / `.agent/` / `.supervisor/`
+Run `scripts/list_sessions.py`. Adapters cover:
 
-Write the chosen target into `.supervisor/<run-id>/TARGET.md`. If several candidates exist, pick the one that matches the user's repo and is still active. Never snapshot this supervisor session as if it were the main session.
+- Codex: `$CODEX_HOME/sessions` or `~/.codex/sessions/**/rollout-*.jsonl` (`codex-rollout`)
+- Claude Code: `~/.claude/projects/**/*.jsonl` (`claude-code`)
+- Cursor local: `~/.cursor/projects/*/agent-transcripts/` (`cursor-local`)
+- Cursor / Grok Bot local extra root: `/home/box/agent-data/agent-transcripts/<agentId>/*.jsonl` among others (`grok-agent`)
+- Cursor Cloud: MCP `list-cloud-agents` then `batch-fetch-details`, then snapshot the dump (`cursor-cloud`). Never follow-up a still-running agent.
+- Grok Build: `~/.grok/sessions/**/summary.json` plus `updates.jsonl` / `chat_history.jsonl` (`grok-build`)
+- Shared workspace: git log, working tree, existing `progress.md` / `.agent/` / `.supervisor/` (`workspace-only`)
+
+Write the chosen target into `.supervisor/<run-id>/TARGET.md`. If several candidates exist, pick the one that matches the user's repo and is still active. If no transcript is reachable, set `kind: workspace-only` and say so. Never snapshot this supervisor session as if it were the main session.
 
 ### 2. Mandatory first search
 
@@ -58,14 +72,14 @@ Minimum for the first tick:
 
 - **24 distinct queries** (not 24 tabs of the same query)
 - **8 paper queries** (arXiv, Semantic Scholar, Papers with Code, ACL/OpenReview as relevant)
-- **8 skill queries** (GitHub `SKILL.md`, awesome-agent-skills, agentskills.io, Tessl, Codex/Cursor skill repos)
+- **8 skill queries** (GitHub `SKILL.md`, awesome-agent-skills, agentskills.io, Tessl, Codex/Cursor/Claude/Grok skill repos)
 - **8 adjacent queries** (failure modes, recovery, architecture, similar tools, evaluation)
 
 Log every query and every kept result in `.supervisor/<run-id>/SEARCH_LOG.md` using [templates/SEARCH_LOG.md](templates/SEARCH_LOG.md). Each kept paper and skill needs: title, url, one-line summary, **purpose**, and which node or risk it serves.
 
 ### 3. Read-only snapshot
 
-Run `scripts/snapshot_session.py` (or the Cursor equivalent). Produce `.supervisor/<run-id>/snapshots/<utc>.md` containing:
+Run `scripts/snapshot_session.py` with `--path` to the chosen transcript (or omit it for workspace-only). Produce `.supervisor/<run-id>/snapshots/<utc>.md` containing:
 
 - Last user intent
 - Last assistant actions

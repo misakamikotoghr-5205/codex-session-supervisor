@@ -55,6 +55,21 @@ ALLOWED_PURPOSES = {
     "negative",
 }
 
+TARGET_KINDS = {
+    "codex-rollout",
+    "cursor-cloud",
+    "cursor-local",
+    "claude-code",
+    "grok-build",
+    "grok-agent",
+    "workspace-only",
+}
+
+KIND_LINE_RE = re.compile(
+    r"(?:^|\n)(?:-\s*)?(?:main_session_kind|kind)\s*:\s*`?([A-Za-z0-9_-]+)`?",
+    re.I,
+)
+
 
 def cells(row: str) -> list[str]:
     return [c.strip() for c in row.strip().strip("|").split("|")]
@@ -77,10 +92,26 @@ def paper_or_skill_ok(row: str, kind: str) -> str | None:
     return None
 
 
+def validate_target(path: Path) -> list[str]:
+    if not path.is_file():
+        return [f"missing target {path}"]
+    text = path.read_text(encoding="utf-8")
+    match = KIND_LINE_RE.search(text)
+    if not match:
+        return ["TARGET.md missing kind:"]
+    kind = match.group(1)
+    if kind not in TARGET_KINDS:
+        return [f"TARGET.md kind '{kind}' is not an implemented adapter"]
+    if kind == "workspace-only" and "workspace" not in text.lower():
+        return ["workspace-only TARGET.md must say that no transcript was reachable"]
+    return []
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate supervisor OVERVIEW.md")
     parser.add_argument("overview")
     parser.add_argument("--strict-search-counts", action="store_true")
+    parser.add_argument("--target", help="Also validate TARGET.md kind")
     args = parser.parse_args()
 
     path = Path(args.overview)
@@ -92,6 +123,11 @@ def main() -> int:
     for heading in REQUIRED_HEADINGS:
         if heading not in text:
             errors.append(f"missing heading {heading}")
+    kind_match = KIND_LINE_RE.search(text)
+    if kind_match and kind_match.group(1) not in TARGET_KINDS:
+        errors.append(f"main_session_kind '{kind_match.group(1)}' is not an implemented adapter")
+    if args.target:
+        errors.extend(validate_target(Path(args.target)))
 
     sections = split_sections(text)
     papers = table_rows(sections.get("## Papers", ""))

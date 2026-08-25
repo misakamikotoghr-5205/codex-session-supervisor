@@ -7,7 +7,11 @@ The supervisor may **observe** the main session. It may not **become** the main 
 Allowed:
 
 - Read Codex rollout JSONL under `$CODEX_HOME/sessions` or `~/.codex/sessions`
-- Read Cursor transcripts produced by `batch-fetch-details`
+- Read Claude Code JSONL under `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`
+- Read Cursor local transcripts under `~/.cursor/projects/*/agent-transcripts/`
+- Read Grok Bot / agent-data JSONL when those roots exist
+- Read official Grok Build session dirs under `$GROK_HOME/sessions` or `~/.grok/sessions`
+- Read Cursor Cloud dumps produced by `batch-fetch-details`
 - Read git history, diffs, working tree, tests, logs
 - Read the main session's own `progress.md` / `.agent/` / plan files
 - Write supervisor artifacts under `.supervisor/<run-id>/`
@@ -15,39 +19,70 @@ Allowed:
 Forbidden:
 
 - Edit or truncate a rollout / transcript file
-- `codex resume <main-session-id>` to continue as the worker
+- Resume the main session as yourself (`codex resume`, `claude --resume`, `grok --resume`, Cursor follow-up)
 - Overwrite the main session's plan, contract, or progress files
 - Force-push the main session's branch
-- Send a follow-up into a still-running Cloud Agent unless the user explicitly asks (a running agent returns busy / 409)
+- Send a follow-up into a still-running Cloud Agent unless the user explicitly asks (a running agent returns busy / 409). Observe only.
 
 ## How to find the main session
 
-Prefer the id the user gave. Otherwise discover.
+Prefer the id the user gave. Otherwise discover with `scripts/list_sessions.py`. Match on cwd, first user intent, recent mtime, and **not** this supervisor conversation. Adapter layouts and citations: [session-adapters.md](session-adapters.md).
 
-### Codex CLI
+### Codex CLI (`codex-rollout`)
 
 ```text
 $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl
 ```
 
-Use `scripts/list_sessions.py`. Match on:
-
-1. `session_meta.cwd` equals the workspace
-2. First user message matches the task
-3. File is still growing (mtime) or recently grew
-4. The session is **not** this supervisor conversation
-
 Sub-agent rollouts are separate files. Treat them as children of the main session, not as a second main task.
 
-### Cursor Cloud
+### Claude Code (`claude-code`)
+
+```text
+~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl
+```
+
+Official docs: transcripts are JSONL; the exact entry format is internal. Read `type` / `sessionId` / `cwd` / `message` only.
+
+### Cursor local (`cursor-local`)
+
+```text
+~/.cursor/projects/<encoded-cwd>/agent-transcripts/<uuid>/<uuid>.jsonl
+```
+
+Plus any extra roots in `SUPERVISOR_CURSOR_TRANSCRIPT_ROOTS`. Do not assume a single absolute path.
+
+### Cursor / Grok Bot local (`grok-agent`)
+
+One known extra layout (not the only Cursor path):
+
+```text
+/home/box/agent-data/agent-transcripts/<agentId>/*.jsonl
+```
+
+Also `$HOME/agent-data/agent-transcripts` and `SUPERVISOR_GROK_AGENT_ROOTS`.
+
+### Cursor Cloud (`cursor-cloud`)
 
 If Cloud MCP tools exist:
 
 1. `run-info` — this supervisor run (exclude it)
 2. `list-cloud-agents` — other runs in the same environment or repo
 3. `batch-fetch-details` with transcripts/events — read via a subagent, never dump a huge transcript into context
+4. Point `scripts/snapshot_session.py --path` at the dump under `/tmp/cursor/cloud-agent-transcripts/`
 
-### Shared workspace fallback
+If status is `RUNNING`, observe only. Never hijack.
+
+### Grok Build (`grok-build`)
+
+```text
+~/.grok/sessions/<cwd-key>/<session-id>/summary.json
+~/.grok/sessions/<cwd-key>/<session-id>/updates.jsonl
+```
+
+Discover only those cited files. If they are absent, do not invent a Grok format.
+
+### Shared workspace fallback (`workspace-only`)
 
 If no transcript is reachable, supervise from evidence:
 
@@ -89,7 +124,7 @@ Write once, update if the target changes:
 ```markdown
 # Target
 
-- kind: codex-rollout | cursor-cloud | workspace-only
+- kind: codex-rollout | cursor-cloud | cursor-local | claude-code | grok-build | grok-agent | workspace-only
 - id:
 - path_or_url:
 - cwd:
