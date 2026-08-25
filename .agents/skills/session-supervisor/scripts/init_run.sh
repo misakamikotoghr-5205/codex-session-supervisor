@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Create a .supervisor/<run-id>/ workspace from the skill templates.
+set -euo pipefail
+
+usage() {
+  echo "usage: init_run.sh [--root DIR] [--run-id ID]" >&2
+  exit 2
+}
+
+ROOT="."
+RUN_ID=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --root) ROOT="${2:-}"; shift 2 ;;
+    --run-id) RUN_ID="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) usage ;;
+  esac
+done
+
+if [[ -z "$RUN_ID" ]]; then
+  RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+TPL="$SKILL_DIR/templates"
+DEST="$ROOT/.supervisor/$RUN_ID"
+
+mkdir -p "$DEST/nodes" "$DEST/snapshots" "$DEST/chores" "$DEST/vendor-skills"
+
+copy_tpl() {
+  local src="$1"
+  local dst="$2"
+  if [[ -f "$dst" ]]; then
+    return 0
+  fi
+  sed "s/REPLACE_RUN_ID/$RUN_ID/g" "$src" > "$dst"
+}
+
+copy_tpl "$TPL/OVERVIEW.md" "$DEST/OVERVIEW.md"
+copy_tpl "$TPL/SEARCH_LOG.md" "$DEST/SEARCH_LOG.md"
+copy_tpl "$TPL/FILE_INDEX.md" "$DEST/FILE_INDEX.md"
+copy_tpl "$TPL/DIRECTIVES.md" "$DEST/DIRECTIVES.md"
+
+if [[ ! -f "$DEST/TARGET.md" ]]; then
+  cat > "$DEST/TARGET.md" <<EOF
+# Target
+
+- kind:
+- id:
+- path_or_url:
+- cwd:
+- first_user_intent:
+- excluded_self_ids:
+- identified_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+EOF
+fi
+
+echo "$DEST"

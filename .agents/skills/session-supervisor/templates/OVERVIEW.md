@@ -1,0 +1,81 @@
+# Supervisor overview
+
+- run_id: REPLACE_RUN_ID
+- created_at:
+- updated_at:
+- supervisor_session:
+- main_session_id:
+- main_session_kind: codex-rollout | cursor-cloud | workspace-only
+- main_session_path_or_url:
+- workspace:
+- check_interval: 10m
+
+## Goal
+
+- user_goal:
+- success_criteria:
+- non_goals:
+
+## Status
+
+- phase: identify | search | snapshot | nodes | recover | chore | wait | complete
+- stuck_verdict: healthy | slow | stuck | blocked | complete
+- last_fingerprint:
+- last_snapshot:
+
+## Stuck verdict
+
+- status: healthy
+- signals:
+- since:
+- overview_remedy_found:
+- expansion_search_run:
+
+## Nodes
+
+| id | kind | status | slug | node md | original files | purpose of this node |
+|---|---|---|---|---|---|---|
+| N001 | goal | open | restated-goal | [nodes/N001-restated-goal.md](nodes/N001-restated-goal.md) | — | restates what done means |
+
+## Papers
+
+Every row needs a purpose. Do not leave purpose blank.
+
+| title | url | purpose | serves_node | one-line use |
+|---|---|---|---|---|
+|  |  | diagnose \| algorithm \| eval \| harness \| recovery \| tooling \| architecture \| negative | N001 |  |
+
+## Skills
+
+Every row needs a purpose. Open SKILL.md before keeping a row.
+
+| name | url | purpose | serves_node | one-line use |
+|---|---|---|---|---|
+|  |  | diagnose \| algorithm \| eval \| harness \| recovery \| tooling \| architecture \| negative | N001 |  |
+
+## File index
+
+See [FILE_INDEX.md](FILE_INDEX.md). That table marks original files without editing them.
+
+## Blockers and remedies
+
+| blocker | first_seen | overview_remedy | source_row | tried | outcome |
+|---|---|---|---|---|---|
+|  |  |  | paper:… / skill:… / node:… | no |  |
+
+## Directives for the main session
+
+- path: [DIRECTIVES.md](DIRECTIVES.md)
+- last_updated:
+
+## Search volume
+
+- initial_queries:
+- expansion_queries:
+- papers_kept:
+- skills_kept:
+- log: [SEARCH_LOG.md](SEARCH_LOG.md)
+
+## Next supervisor action
+
+-
