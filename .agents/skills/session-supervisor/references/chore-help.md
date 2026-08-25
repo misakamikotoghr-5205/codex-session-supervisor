@@ -26,12 +26,12 @@ Do the smallest thing that unblocks the main session:
 - Rewriting the feature the main session is mid-implementing
 - `git reset --hard` on the main session's branch
 - Force-push
-- Closing, cancelling, or resuming the main session as yourself (`codex resume`, `claude --resume`, `grok --resume`, `grok -r <main>`)
-- Follow-up into a still-running Cloud Agent (409 / busy)
-- Grok Bot reply / interrupt / follow-up into a still-running box agent
-- `claude --resume` of the main Claude Code session as a chore
+- Opening the worker TUI as yourself (`codex resume`, interactive `claude --resume`, `grok -r`)
+- Interrupting a still-running Cloud Agent or box agent (409 / busy). ACT queues; it does not busy-loop
 - Committing secrets
 - "Helpful" refactors
+
+Live nudge and documented headless resume belong in **ACT**, not in a chore that takes over the session.
 
 ## DIRECTIVES.md
 
@@ -61,7 +61,7 @@ Read this file when you next act. Do not treat it as user style prose.
 - paper/skill rows with purpose recovery/tooling
 ```
 
-If the main session cannot see `.supervisor/` (different VM), tell the user to paste the directives, or attach them as a follow-up **after** the main run is idle.
+If the main session cannot see `.supervisor/` (different VM), ACT still delivers the blocker / next-steps excerpt. Do not paste the whole overview. After a running turn finishes, retry send.
 
 ## Side-branch patches
 

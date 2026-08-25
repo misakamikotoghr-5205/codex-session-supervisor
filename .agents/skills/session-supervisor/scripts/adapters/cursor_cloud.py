@@ -1,7 +1,8 @@
 """Cursor Cloud agent dumps.
 
 Live listing/fetch is MCP (`list-cloud-agents`, `batch-fetch-details`).
-This adapter never calls those APIs and never sends a follow-up.
+This discovery adapter never calls those APIs and never sends a follow-up.
+ACT send/resume lives in `adapters/act.py` (`POST /v1/agents/{id}/runs`).
 
 It only reads dumps that `batch-fetch-details` already wrote, cited as:
 `/tmp/cursor/cloud-agent-transcripts/<datetime-id>/<bcId>/`

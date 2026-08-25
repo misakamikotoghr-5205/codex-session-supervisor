@@ -9,12 +9,13 @@
 监督者不当主实现者。它会：
 
 1. 先在网上做**足够大检索量**的论文和 `SKILL.md` 搜索
-2. **只读**读取另一个会话的进度
+2. 读取另一个会话（transcript 仍只读，不改原文件）
 3. 自动判断节点，标记原文件（只做引用，不改源码），并为每个节点写出 md
 4. 维护一份**总览 md**：记录每个节点的 md，以及相关论文和 skills（每一条都标注用途）
 5. 自动判断主任务是否卡住
 6. 卡住时先读总览找解决方案；没有再用网络扩检索
 7. 帮主对话处理杂活（复现、隔离失败、写指令、在 side branch 上打补丁）
+8. **ACT**：把 `DIRECTIVES.md` 送进主会话，并在暂停/空闲时 resume
 
 各宿主官方都没有现成的「盯另一个长期会话 + 记节点 md + 卡住先读旧文档」skill，所以才有这一份。
 
@@ -74,6 +75,8 @@ Grok **不会**自动读取项目里的 `.agents/skills`。项目级必须装 `.
   SEARCH_LOG.md
   FILE_INDEX.md        # 标记原文件，不改源码
   DIRECTIVES.md        # 卡住时给主会话的指令
+  act-log.jsonl        # 每次发送/恢复（密钥已打码）
+  PENDING_SEND.json    # 宿主需要调用 SendToAgent 时
   nodes/N00X-*.md
   snapshots/<utc>.md
   chores/
@@ -90,6 +93,7 @@ Grok **不会**自动读取项目里的 `.agents/skills`。项目级必须装 `.
 ```text
 scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
+scripts/act_session.py --kind … --id … --status paused|idle|running --directives .supervisor/<run-id>/DIRECTIVES.md
 ```
 
 路径与出处见 [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md)。
@@ -104,7 +108,24 @@ scripts/snapshot_session.py --kind … --id … --path … --workspace … --out
 | `grok-bot` | `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` 以及其他配置根目录 |
 | `workspace-only` | 只看 git 和工作区证据 |
 
-`--exclude-id` / `SUPERVISOR_SELF_ID` 用来排除本监督会话。`sand-subagent-*` 不当主会话。`--workspace <worker-root>` 会把匹配该工作区的会话排到前面，避免无关的 Codex rollout 盖住 Grok Bot。Cursor Cloud MCP 只在有 `bcId` 时使用；box / Grok Bot 演练通常没有。Cursor Cloud 和 Grok Bot：只观察，不要回复、打断或 resume。
+`--exclude-id` / `SUPERVISOR_SELF_ID` 用来排除本监督会话。`sand-subagent-*` 不当主会话。`--workspace <worker-root>` 会把匹配该工作区的会话排到前面，避免无关的 Codex rollout 盖住 Grok Bot。Cursor Cloud MCP 只在有 `bcId` 时使用；box / Grok Bot 演练通常没有。
+
+### 实时催促与恢复（ACT）
+
+先写 `DIRECTIVES.md`，再跑：
+
+```text
+scripts/act_session.py --kind … --id … --status paused|idle|waiting|running --verdict stuck --directives .supervisor/<run-id>/DIRECTIVES.md
+```
+
+| 时机 | 结果 |
+|---|---|
+| 暂停 / 空闲 / 等待 / 卡住 / 完成但未做完 | **发送** / resume |
+| 仍在 **运行**（Cloud `CREATING`/`RUNNING`） | **入队**（`409`）；不要空转重试 |
+| 仅工作区、缺少 `CURSOR_API_KEY`、CLI 不在 PATH | **unavailable**；留下 `DIRECTIVES.md` |
+| Grok Bot / Cursor 本地且没有 hook | **needs_host_tool** → 调用 `SendToAgent` |
+
+Cloud 跟进需要 `CURSOR_API_KEY`（官方 `POST /v1/agents/{id}/runs`；Cloud MCP 不能发）。Codex / Claude / Grok Build 用 PATH 上已文档化的无界面 resume。Grok Bot 可用可选的 `SUPERVISOR_SEND_HOOK`。日志：`.supervisor/<run-id>/act-log.jsonl`（`who`、kind、id、打码后的摘要、结果）。
 
 如果宿主 `Read()` 拒绝 `/home/box/agent-data/agent-transcripts`，仍要跑 Python 脚本。脚本也读不到时用 `--kind workspace-only --workspace <worker-root>`。即使 worker 目录不是 git 仓库，也只写 `.supervisor/<run-id>/`，不要要求 `cursor/session-supervisor-<run-id>`。
 
@@ -114,6 +135,7 @@ scripts/snapshot_session.py --kind … --id … --path … --workspace … --out
 
 ```bash
 python3 .agents/skills/session-supervisor/scripts/tests/test_adapters.py
+python3 .agents/skills/session-supervisor/scripts/tests/test_act.py
 python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 ```
 
@@ -123,8 +145,8 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 - 每篇留下的论文、每个留下的 skill 都必须标注用途：`diagnose`、`algorithm`、`eval`、`harness`、`recovery`、`tooling`、`architecture`、`negative`。
 - 主会话的 rollout / transcript **只读**。
 - 原文件只在 `FILE_INDEX.md` 里标记，不往源码里插注释。
-- 卡住后的顺序：**先读总览 → 没有方案再扩检索 → 再做杂活**。
-- 杂活只进 side branch 或 `DIRECTIVES.md`，监督者不能接管主功能实现。
+- 卡住后的顺序：**先读总览 → 没有方案再扩检索 → 杂活 → ACT 发送/恢复**。 Healthy 且仍在跑则入队，不打断当前回合。
+- 杂活只进 side branch 或 `DIRECTIVES.md`。ACT 会把指令送进主会话并可 resume。监督者不能接管主功能实现。
 
 ## 目录
 
@@ -147,6 +169,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     init_run.sh
     list_sessions.py
     snapshot_session.py
+    act_session.py
     fingerprint_progress.py
     validate_overview.py
     adapters/

@@ -1,6 +1,6 @@
 ---
 name: session-supervisor
-description: Open a NEW conversation to supervise another in-progress coding-agent task (Codex, Cursor, Claude Code, Grok). High-volume search for papers and skills, read the other session read-only, detect nodes, write per-node and overview markdown, detect stuck states, recover from the overview, then do unblocking chores. Do not use for ordinary single-session coding.
+description: Open a NEW conversation to supervise another in-progress coding-agent task (Codex, Cursor, Claude Code, Grok). High-volume search for papers and skills, read the other session, detect nodes, write overview markdown, recover from the overview, then ACT: deliver DIRECTIVES.md into the other session and resume it when paused/idle. Do not use for ordinary single-session coding. Do not become the implementer.
 when-to-use: supervise watch babysit unstick shadow another already-running session
 metadata:
   short-description: Supervise another live coding session
@@ -21,13 +21,14 @@ Invocation:
 
 ## Hard rules
 
-1. **New conversation only.** Do not become the main implementer. Do not resume the main session as yourself.
-2. **Read the main session read-only.** Never edit its rollout/transcript. Never rewrite its plan files in place.
-3. **Supervisor writes go under `.supervisor/<run-id>/` only**, except when the main task is stuck and you are doing an allowed chore (see [references/chore-help.md](references/chore-help.md)).
-4. **Search first, and search a lot.** Before judging nodes or stuckness, run the mandatory search sweep in [references/search-protocol.md](references/search-protocol.md). A handful of queries is a failure.
-5. **Every paper and every skill must be logged with a purpose.** No bare links.
-6. **Mark original files by citation, not by mutating them.** Record path + node + purpose in the file index. Do not insert comments into the main task's source unless a stuck-chore explicitly requires it.
-7. **Recover from the overview before searching again.** If stuck, read `OVERVIEW.md` first. Expand the web search only after the overview has no usable remedy.
+1. **New conversation only.** Do not become the main implementer. Do not rewrite the main feature yourself.
+2. **Transcripts stay read-only.** Never edit a rollout/transcript file. Never rewrite the main session's plan files in place.
+3. **Live nudge is allowed.** When the main session is stuck, idle, paused, or waiting, write `DIRECTIVES.md` and **deliver** it into that session. Resume/continue the other session. Do not open its TUI as yourself.
+4. **Supervisor writes go under `.supervisor/<run-id>/` only**, except when the main task is stuck and you are doing an allowed chore (see [references/chore-help.md](references/chore-help.md)).
+5. **Search first, and search a lot.** Before judging nodes or stuckness, run the mandatory search sweep in [references/search-protocol.md](references/search-protocol.md). A handful of queries is a failure.
+6. **Every paper and every skill must be logged with a purpose.** No bare links.
+7. **Mark original files by citation, not by mutating them.** Record path + node + purpose in the file index. Do not insert comments into the main task's source unless a stuck-chore explicitly requires it.
+8. **Recover from the overview before searching again.** If stuck, read `OVERVIEW.md` first. Expand the web search only after the overview has no usable remedy.
 
 ## Inputs to collect immediately
 
@@ -45,7 +46,7 @@ Then run `scripts/init_run.sh` and `scripts/list_sessions.py`.
 Every supervisor tick must follow this order. Do not skip ahead.
 
 ```text
-IDENTIFY -> SEARCH -> SNAPSHOT -> NODES -> OVERVIEW -> STUCK? -> RECOVER -> CHORE -> PERSIST -> WAIT
+IDENTIFY -> SEARCH -> SNAPSHOT -> NODES -> OVERVIEW -> STUCK? -> RECOVER -> CHORE -> ACT -> PERSIST -> WAIT
 ```
 
 ### 1. Identify the main session
@@ -61,7 +62,7 @@ Pick the adapter from **evidence**, not from a Codex default. Unrelated rollouts
 5. **Cursor Cloud MCP** (`list-cloud-agents` / `batch-fetch-details`) only when the user gave a `bcId` or agent URL. Many box drills have none.
 6. **Claude Code**: `~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl` (`claude-project`).
 7. **Codex**: `$CODEX_HOME/sessions` or `~/.codex/sessions/**/rollout-*.jsonl` (`codex-rollout`) only when those files exist **and** match the worker workspace. Sub-rollouts are children.
-8. **Grok Build**: `~/.grok/sessions/<urlencoded-cwd>/<id>/{summary.json,chat_history.jsonl,events.jsonl,subagents/}`. Do not `grok -r` / `grok --resume`.
+8. **Grok Build**: `~/.grok/sessions/<urlencoded-cwd>/<id>/{summary.json,chat_history.jsonl,events.jsonl,subagents/}`. Headless resume is an ACT backend (`grok -p … --resume <id>`), not a chore that opens this TUI.
 9. **Workspace-only**: worker tree is not git, transcript is missing, or the file is unreadable.
 
 The host `Read()` tool may refuse `/home/box/agent-data/agent-transcripts` as a protected store. Still run the Python scripts. If the scripts also cannot read the file, set `kind: workspace-only` and supervise from the worker workspace files. Do not invent TARGET kinds. `grok-bot-cursor-transcript` is an alias of `grok-bot`.
@@ -143,14 +144,15 @@ Write the verdict into `OVERVIEW.md` (`healthy` / `slow` / `stuck` / `blocked` /
 
 ### 7. Recover
 
-If `healthy` or `slow`: update overview, do not touch the main tree, go to wait.
+If `healthy` or `slow` **and the worker is still running**: update overview, do not touch the main tree, skip ACT send, go to wait.
 
-If `stuck` or `blocked`:
+If the worker is **paused / idle / waiting**, or the verdict is `stuck` / `blocked` / complete-but-unfinished:
 
 1. Read `OVERVIEW.md` and the relevant node md files in full.
 2. Search the paper and skill tables for a remedy whose purpose matches the blocker.
 3. If a remedy exists, apply it as a **chore** (next step).
 4. If no remedy exists, run the **expansion sweep** in the search protocol (at least 16 new queries), then update overview, then chore.
+5. Always continue to ACT so the other session is nudged or resumed.
 
 Never expand search before reading the overview.
 
@@ -158,15 +160,31 @@ Never expand search before reading the overview.
 
 Read [references/chore-help.md](references/chore-help.md).
 
-Allowed when stuck: isolate a failing test, write a repro, gather logs, draft a patch on a **side branch**, leave a `DIRECTIVES.md` the main session can read, install a missing skill into `.supervisor/` (not into the main session's prompts unless asked).
+Allowed when stuck: isolate a failing test, write a repro, gather logs, draft a patch on a **side branch**, write `DIRECTIVES.md`, install a missing skill into `.supervisor/`.
 
-Forbidden unless the user explicitly says so: rewriting the main feature, force-pushing, closing the main session, `claude --resume` / `grok --resume` / `grok -r`, Grok Bot reply/interrupt, or a Cloud Agent follow-up while it is still running.
+Forbidden: rewriting the main feature, force-pushing, closing the main session, opening the worker TUI as yourself.
 
-Prefer leaving `.supervisor/<run-id>/DIRECTIVES.md` for the main session over silently taking over.
+### 9. Act — deliver the directive and resume
 
-### 9. Persist and wait
+Read [references/session-adapters.md](references/session-adapters.md#act-live-nudge-and-resume).
 
-1. Update `OVERVIEW.md`, `SEARCH_LOG.md`, node files, `FILE_INDEX.md` under `.supervisor/<run-id>/`.
+1. Write or update `.supervisor/<run-id>/DIRECTIVES.md` (blocker, next steps, what not to redo). Do not dump `OVERVIEW.md`.
+2. Run:
+
+```text
+scripts/act_session.py --kind <kind> --id <id> --status <running|paused|idle|waiting|finished> --verdict <stuck|…> --directives .supervisor/<run-id>/DIRECTIVES.md --workspace <worker-root>
+```
+
+3. **Send fires** when the worker is paused / idle / waiting / stuck / blocked, or finished / complete-but-unfinished (`--verdict complete`). `--force` nudges a healthy idle worker. A healthy/slow **finished** worker is skipped.
+4. **Wait / queue** when the worker is still **running**. Cursor Cloud follow-up while RUNNING is `409 agent_busy`. Log it and stop. Do not busy-loop.
+5. If the result is `needs_host_tool` (`SendToAgent` for Grok Bot / Cursor local), call that host tool with the id and the nudge from `PENDING_SEND.json`, then append the outcome to `act-log.jsonl`.
+6. If the result is `unavailable` (no API / missing `CURSOR_API_KEY` / CLI not on PATH / workspace-only), keep `DIRECTIVES.md` and say so in `TARGET.md` / `OVERVIEW.md`.
+
+Enable Cloud follow-up with `CURSOR_API_KEY` (official `POST /v1/agents/{id}/runs`). Codex / Claude / Grok Build use documented headless resume CLIs on PATH. Grok Bot resume **is** SendToAgent, not `codex resume`.
+
+### 10. Persist and wait
+
+1. Update `OVERVIEW.md`, `SEARCH_LOG.md`, node files, `FILE_INDEX.md`, and `act-log.jsonl` (`who`, `kind`, `id`, payload summary, result) under `.supervisor/<run-id>/`.
 2. Persist there even when the worker tree is **not a git repo**. Do not `git init` the worker. Do not require `cursor/session-supervisor-<run-id>`. Only commit if the supervisor's own tree is already a git repo **and** the user wants a record.
 3. If a timer/subscription tool exists, schedule the next tick and end the turn. Otherwise, tell the user the next check time and stop. Do not busy-wait.
 
@@ -178,6 +196,7 @@ Prefer leaving `.supervisor/<run-id>/DIRECTIVES.md` for the main session over si
 - Stuck verdict and why
 - Whether you used an overview remedy or had to expand search
 - Chores done, if any
+- ACT result (sent / queued / needs_host_tool / unavailable) and backend
 - Path to `OVERVIEW.md`
 
 ## Stop conditions

@@ -2,7 +2,7 @@ interface:
   display_name: "Session Supervisor"
   short_description: "Watch another live coding session"
   brand_color: "#0F766E"
-  default_prompt: "Use session-supervisor in this new conversation to watch the other in-progress task, search papers and skills at high volume, write node and overview markdown, and unstick it if it stalls. Codex: $session-supervisor. Cursor/Claude/Grok: /session-supervisor."
+  default_prompt: "Use session-supervisor in this new conversation to watch the other in-progress task, search papers and skills at high volume, write node and overview markdown, and nudge or resume it if it stalls. Do not become the implementer. Codex: $session-supervisor. Cursor/Claude/Grok: /session-supervisor."
 
 policy:
   allow_implicit_invocation: true

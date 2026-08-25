@@ -1,12 +1,13 @@
 # Session adapters
 
-The supervisor loop is host-agnostic. These adapters only **discover** and **read** transcripts. They never write session files and never resume or follow-up into a live agent.
+The supervisor loop is host-agnostic. Discovery adapters only **read** transcripts. The ACT step **sends / resumes** through documented backends only.
 
 CLI:
 
 ```text
 scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
+scripts/act_session.py --kind … --id … --status … --directives .supervisor/<run-id>/DIRECTIVES.md
 ```
 
 If an adapter finds nothing, or the transcript is unreadable, write `kind: workspace-only` in `TARGET.md` and supervise from the worker tree (git optional). Lack of a transcript is not permission to guess intent.
@@ -41,7 +42,7 @@ Identify order: user id/path → `--workspace` rank → grok-bot / cursor-local 
 - Official: [Manage sessions](https://code.claude.com/docs/en/sessions.md) — `~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl` where `/` in cwd becomes `-`
 - Entry format is internal. This adapter reads `type`, `sessionId`, `cwd`, `message.content` only
 - Skills: `.claude/skills` and `~/.claude/skills`. Invoke `/session-supervisor`
-- Do not `claude --resume` the main session as a chore
+- ACT: `claude -p <directive> --resume <id>` (documented headless). Not interactive `claude --resume` as this process
 
 ### Cursor local
 
@@ -60,11 +61,13 @@ Identify order: user id/path → `--workspace` rank → grok-bot / cursor-local 
 - `Read()` may refuse this store; the Python adapter still tries. If it cannot read, list the id from the path and snapshot as workspace-only
 - No public separate Grok Bot schema. If the roots are absent, use `workspace-only`
 - Do not invent `grok-bot-cursor-transcript` as a TARGET kind; it aliases `grok-bot`
+- ACT: host tool `SendToAgent` (drill). Optional `SUPERVISOR_SEND_HOOK`. No public HTTP API; do not use the unofficial `:1340` gateway
 
 ### Cursor Cloud
 
 - MCP `list-cloud-agents` / `batch-fetch-details` write `/tmp/cursor/cloud-agent-transcripts/<datetime-id>/<bcId>/`
-- Python reads dumps only. Never follow-up a still-running agent
+- Python reads dumps only for snapshot
+- ACT: official `POST /v1/agents/{id}/runs` with `CURSOR_API_KEY`. MCP has no follow-up tool. `409` while RUNNING → queue, no busy-loop
 
 ### Grok Build
 
@@ -72,7 +75,8 @@ Identify order: user id/path → `--workspace` rank → grok-bot / cursor-local 
 - Files we accept because they are cited: `summary.json`, `chat_history.jsonl`, `events.jsonl`, `subagents/`
 - `updates.jsonl` is an optional extra from xai-org/grok-build / txcript, not required
 - Skills: `.grok/skills` and `~/.grok/skills`. **Grok does not auto-read project `.agents/skills`.** Official docs list `./.grok/skills/`, `~/.grok/skills/`, and user-level `~/.agents/skills/` only
-- Invoke `/session-supervisor`. Do not `grok --resume` or `grok -r <main>`
+- Invoke `/session-supervisor`
+- ACT: `grok -p <directive> --resume <id>` (headless). Not interactive `grok -r` as this process
 
 ## Flags
 
@@ -83,3 +87,20 @@ Identify order: user id/path → `--workspace` rank → grok-bot / cursor-local 
 - `growing` — transcript mtime inside `--growing-window` (default 180s)
 - `snapshot_session.py` writes files-touched, fingerprint, event_count/bytes, and `grew:` vs `--prev` or the previous file in `snapshots/`
 - Persist under `.supervisor/<run-id>/` when the worker is not a git repo
+
+## ACT (live nudge and resume)
+
+`scripts/act_session.py` writes the log and, when possible, delivers the directive.
+
+| kind | Backend | When it sends | When it waits |
+|---|---|---|---|
+| `cursor-cloud` | `POST /v1/agents/{id}/runs` if `CURSOR_API_KEY` is set | paused / idle / finished-unfinished / error | RUNNING / CREATING → `queued` (`409`) |
+| `grok-bot`, `cursor-local` | Host tool `SendToAgent` (`needs_host_tool` + `PENDING_SEND.json`) | paused / idle / waiting | still running → `queued` |
+| `codex-rollout` | `codex exec resume <id> <directive>` | paused / idle / finished-unfinished | running / growing → `queued`; CLI missing → `unavailable` |
+| `claude-project` | `claude -p <directive> --resume <id>` | paused / idle / finished-unfinished | running → `queued`; CLI missing → `unavailable` |
+| `grok-build` | `grok -p <directive> --resume <id>` | paused / idle | running → `queued`; CLI missing → `unavailable` |
+| `workspace-only` | none | never | always `unavailable`; keep DIRECTIVES.md |
+
+Enable Cloud send: export `CURSOR_API_KEY` (optional `CURSOR_API_BASE`). Optional `SUPERVISOR_SEND_HOOK` for Grok Bot automation.
+
+Every attempt is appended to `.supervisor/<run-id>/act-log.jsonl` (`who`, `kind`, `id`, `action`/`result`, `backend`, redacted `payload_summary`, `http_status`). Secrets and the nudge body are redacted (`[nudge]`). The delivered text is the DIRECTIVES excerpt (blocker / next / do-not-redo), not the whole overview.

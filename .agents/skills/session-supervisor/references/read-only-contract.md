@@ -1,8 +1,8 @@
-# Read-only contract
+# Observe + directed act
 
-The supervisor may **observe** the main session. It may not **become** the main session.
+The supervisor may **observe** the main session and **nudge / resume** it. It may not **become** the implementer.
 
-## What "read-only" means
+## What stays read-only
 
 Allowed:
 
@@ -15,14 +15,16 @@ Allowed:
 - Read git history, diffs, working tree, tests, logs
 - Read the main session's own `progress.md` / `.agent/` / plan files
 - Write supervisor artifacts under `.supervisor/<run-id>/`
+- **Deliver** `DIRECTIVES.md` into the main session (ACT) when a documented backend can send
+- **Resume / continue** a paused, idle, or waiting main session with that directive
 
 Forbidden:
 
 - Edit or truncate a rollout / transcript file
-- Resume the main session as yourself (`codex resume`, `claude --resume`, `grok --resume`, `grok -r`, Grok Bot reply/interrupt, Cursor follow-up)
+- Become the implementer: do not rewrite the main feature, do not open the worker TUI as yourself (`codex resume` / `claude --resume` / `grok -r` **as this process**)
 - Overwrite the main session's plan, contract, or progress files
 - Force-push the main session's branch
-- Send a follow-up into a still-running Cloud Agent unless the user explicitly asks (a running agent returns busy / 409). Observe only.
+- Interrupt a **running** turn unless the user asked and the host has a documented interrupt. Cursor Cloud follow-up while RUNNING is `409`; queue and wait, do not busy-loop
 
 ## How to find the main session
 
@@ -44,13 +46,17 @@ $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl
 
 Sub-agent rollouts are separate files. Treat them as children of the main session, not as a second main task.
 
+ACT: `codex exec resume <session-id> <directive>` (documented non-interactive). Not `codex resume` as the supervisor TUI.
+
 ### Claude Code (`claude-project`)
 
 ```text
 ~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl
 ```
 
-Official docs: transcripts are JSONL; the exact entry format is internal. Read `type` / `sessionId` / `cwd` / `message` only. Do not `claude --resume` the main session as a chore.
+Official docs: transcripts are JSONL; the exact entry format is internal. Read `type` / `sessionId` / `cwd` / `message` only.
+
+ACT: `claude -p <directive> --resume <id>` (documented headless). Not interactive `claude --resume` as this conversation.
 
 ### Cursor local (`cursor-local`)
 
@@ -59,6 +65,8 @@ Official docs: transcripts are JSONL; the exact entry format is internal. Read `
 ```
 
 Plus any extra roots in `SUPERVISOR_CURSOR_TRANSCRIPT_ROOTS`. Do not assume a single absolute path.
+
+ACT: host tool `SendToAgent` when the supervisor is on a box that has it. No public HTTP send API.
 
 ### Cursor / Grok Bot local (`grok-bot`)
 
@@ -70,7 +78,7 @@ One known extra layout (not the only Cursor path):
 
 Lines are `{role, message.content[text|tool_use|tool_result]}`. Skip `[SAND_HIDDEN_PROMPT]`. Exclude `sand-subagent-*` and this supervisor id (`--exclude-id` / `SUPERVISOR_SELF_ID`). Also `$HOME/agent-data/agent-transcripts` and `SUPERVISOR_GROK_AGENT_ROOTS`. Extract cwd from `<user_info>` / `Workspace Path`. `grok-bot-cursor-transcript` is an alias, not a separate kind.
 
-Do not use `codex resume` or Cloud `batch-fetch-details` for this layout. There is no `bcId`.
+ACT: resume means send the next instruction into that chat with **SendToAgent** (the drill path). Optional `SUPERVISOR_SEND_HOOK`. Do not use the unofficial `:1340` gateway. There is no `bcId`.
 
 ### Cursor Cloud (`cursor-cloud`)
 
@@ -81,7 +89,7 @@ If Cloud MCP tools exist:
 3. `batch-fetch-details` with transcripts/events — read via a subagent, never dump a huge transcript into context
 4. Point `scripts/snapshot_session.py --path` at the dump under `/tmp/cursor/cloud-agent-transcripts/`
 
-If status is `RUNNING`, observe only. Never hijack.
+ACT: official Cloud Agents API `POST /v1/agents/{id}/runs` with `CURSOR_API_KEY`. MCP has **no** follow-up tool. If status is `RUNNING` / `CREATING`, do not send; a follow-up returns `409 agent_busy`. Wait or queue. Resume a paused/idle/finished run by posting a new run on the same agent.
 
 ### Grok Build (`grok-build`)
 
@@ -92,7 +100,9 @@ If status is `RUNNING`, observe only. Never hijack.
 ~/.grok/sessions/<urlencoded-cwd>/<id>/subagents/
 ```
 
-`updates.jsonl` is an optional extra cited by grok-build/txcript. Discover only those cited files. If they are absent, do not invent a Grok format. Do not `grok --resume` / `grok -r` the main session.
+`updates.jsonl` is an optional extra cited by grok-build/txcript. Discover only those cited files. If they are absent, do not invent a Grok format.
+
+ACT: `grok -p <directive> --resume <id>` (documented headless). Not interactive `grok --resume` / `grok -r` as this conversation.
 
 ### Shared workspace fallback (`workspace-only`)
 
@@ -103,7 +113,7 @@ Use this when no transcript is reachable, the file is unreadable, or the worker 
 - test output and logs
 - `git log` / `git status` only when the tree actually is a repo
 
-Say so in `TARGET.md`. Persist under `.supervisor/<run-id>/` only. Lack of a transcript is not permission to guess intent.
+Say so in `TARGET.md`. Persist under `.supervisor/<run-id>/` only. ACT: no send API — write `DIRECTIVES.md` and record `unavailable`.
 
 ## Snapshot rules
 
@@ -142,6 +152,8 @@ Write once, update if the target changes:
 - cwd:
 - first_user_intent:
 - excluded_self_ids:
+- act_backend: cursor-cloud-api | send-to-agent | codex-exec-resume | claude-print-resume | grok-print-resume | none
+- act_last: sent | queued | needs_host_tool | unavailable | skipped
 - identified_at:
 ```
 

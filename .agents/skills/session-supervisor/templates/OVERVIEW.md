@@ -18,10 +18,11 @@
 
 ## Status
 
-- phase: identify | search | snapshot | nodes | recover | chore | wait | complete
+- phase: identify | search | snapshot | nodes | recover | chore | act | wait | complete
 - stuck_verdict: healthy | slow | stuck | blocked | complete
 - last_fingerprint:
 - last_snapshot:
+- last_act: sent | queued | needs_host_tool | unavailable | skipped
 
 ## Stuck verdict
 

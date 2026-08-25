@@ -9,12 +9,13 @@ It is host-agnostic. The same skill body works from Codex, Cursor, Claude Code, 
 It does not implement the main feature. It:
 
 1. Runs a **high-volume** web search for papers and `SKILL.md` skills
-2. Reads the other session **read-only**
+2. Reads the other session (transcripts stay read-only)
 3. Detects recoverable **nodes**, marks original files by citation, and writes one md per node
 4. Maintains an **overview md** that indexes every node, paper, and skill — each with a **purpose**
 5. Detects whether the main task is **stuck**
 6. If stuck, reads the overview for a remedy first; only then expands the search
 7. Helps the main conversation with **chores** (repro, isolate, directives, side-branch patch)
+8. **ACT**: delivers `DIRECTIVES.md` into the other session and resumes it when paused/idle
 
 This exists because the hosts do not ship a first-party “watch the other live session, log nodes, recover from markdown” skill.
 
@@ -74,6 +75,8 @@ The supervisor creates:
   SEARCH_LOG.md
   FILE_INDEX.md        # original files marked without editing them
   DIRECTIVES.md        # notes for the main session when stuck
+  act-log.jsonl        # every send/resume attempt (secrets redacted)
+  PENDING_SEND.json    # when the host must call SendToAgent
   nodes/N00X-*.md
   snapshots/<utc>.md
   chores/
@@ -90,6 +93,7 @@ If no transcript is reachable, set `kind: workspace-only` and supervise from git
 ```text
 scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
+scripts/act_session.py --kind … --id … --status paused|idle|running --directives .supervisor/<run-id>/DIRECTIVES.md
 ```
 
 Layouts and citations: [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md).
@@ -104,7 +108,24 @@ Layouts and citations: [`.agents/skills/session-supervisor/references/session-ad
 | `grok-bot` | `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` and other configured roots |
 | `workspace-only` | git and working-tree evidence |
 
-`--exclude-id` / `SUPERVISOR_SELF_ID` skip this supervisor session. `sand-subagent-*` is never treated as a main. `--workspace <worker-root>` ranks the matching session first so unrelated Codex rollouts do not hide a Grok Bot worker. Cursor Cloud MCP is only for a `bcId`; box / Grok Bot drills have none. Cursor Cloud and Grok Bot: observe only; do not reply, interrupt, or resume.
+`--exclude-id` / `SUPERVISOR_SELF_ID` skip this supervisor session. `sand-subagent-*` is never treated as a main. `--workspace <worker-root>` ranks the matching session first so unrelated Codex rollouts do not hide a Grok Bot worker. Cursor Cloud MCP is only for a `bcId`; box / Grok Bot drills have none.
+
+### Live nudge and resume (ACT)
+
+Write `DIRECTIVES.md`, then:
+
+```text
+scripts/act_session.py --kind … --id … --status paused|idle|waiting|running --verdict stuck --directives .supervisor/<run-id>/DIRECTIVES.md
+```
+
+| When | Result |
+|---|---|
+| paused / idle / waiting / stuck / complete-but-unfinished | **send** / resume |
+| still **running** (Cloud `CREATING`/`RUNNING`) | **queued** (`409`); do not busy-loop |
+| workspace-only, missing `CURSOR_API_KEY`, CLI not on PATH | **unavailable**; keep `DIRECTIVES.md` |
+| Grok Bot / Cursor local with no hook | **needs_host_tool** → call `SendToAgent` |
+
+Enable Cloud follow-up with `CURSOR_API_KEY` (official `POST /v1/agents/{id}/runs`; Cloud MCP cannot send). Codex / Claude / Grok Build use documented headless resume on PATH (`codex exec resume`, `claude -p … --resume`, `grok -p … --resume`). Optional `SUPERVISOR_SEND_HOOK` for Grok Bot automation. Logs: `.supervisor/<run-id>/act-log.jsonl` (`who`, `kind`, `id`, redacted payload, result).
 
 If `Read()` refuses `/home/box/agent-data/agent-transcripts`, still run the Python scripts. If those also cannot read the file, use `--kind workspace-only --workspace <worker-root>`. Persist under `.supervisor/<run-id>/` even when the worker tree is not a git repo. Do not require `cursor/session-supervisor-<run-id>`.
 
@@ -114,6 +135,7 @@ Prove listing locally:
 
 ```bash
 python3 .agents/skills/session-supervisor/scripts/tests/test_adapters.py
+python3 .agents/skills/session-supervisor/scripts/tests/test_act.py
 python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 ```
 
@@ -123,8 +145,8 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 - Every kept paper and skill has a purpose: `diagnose`, `algorithm`, `eval`, `harness`, `recovery`, `tooling`, `architecture`, or `negative`.
 - Main-session rollouts and transcripts are **read-only**.
 - Original source files are **cited in FILE_INDEX.md**, not annotated in place.
-- Stuck recovery order: **overview → expand search → chore**.
-- Chores go on a side branch or into `DIRECTIVES.md`. The supervisor does not take over the feature.
+- Stuck recovery order: **overview → expand search → chore → ACT**.
+- Chores go on a side branch or into `DIRECTIVES.md`. ACT delivers that note and may resume the other session. The supervisor does not take over the feature.
 
 ## Layout
 
@@ -147,6 +169,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     init_run.sh
     list_sessions.py
     snapshot_session.py
+    act_session.py
     fingerprint_progress.py
     validate_overview.py
     adapters/

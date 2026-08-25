@@ -67,6 +67,7 @@ def main() -> int:
             print("missing kinds:", sorted(missing), file=sys.stderr)
             return 1
         print("dry-run ok: adapters listed and snapshotted more than Codex rollouts")
+        print("act tests: python3 scripts/tests/test_act.py")
         return 0
 
 
