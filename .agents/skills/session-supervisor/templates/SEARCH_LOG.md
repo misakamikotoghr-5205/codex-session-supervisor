@@ -8,6 +8,9 @@
 - zero_hit_queries: 0
 - papers_kept: 0
 - skills_kept: 0
+- paper_floor: 500
+- skill_floor: 500
+- store: store.sqlite
 
 ## Queries
 

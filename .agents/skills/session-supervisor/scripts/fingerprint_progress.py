@@ -1,87 +1,43 @@
 #!/usr/bin/env python3
-"""Hash workspace + optional file-index evidence for stuck detection."""
+"""Hash workspace + transcript/snapshot evidence for stuck detection."""
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import subprocess
+import sys
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
-def run_git(cwd: Path, args: list[str]) -> str:
-    try:
-        out = subprocess.check_output(["git", *args], cwd=cwd, stderr=subprocess.DEVNULL)
-        return out.decode("utf-8", "replace")
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
-        return ""
-
-
-def file_index_paths(index: Path) -> list[Path]:
-    if not index.is_file():
-        return []
-    paths: list[Path] = []
-    for line in index.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line.startswith("|") or line.startswith("| path") or line.startswith("|---"):
-            continue
-        cols = [c.strip() for c in line.strip().strip("|").split("|")]
-        if not cols or cols[0] in {"path", ""}:
-            continue
-        paths.append(Path(cols[0]))
-    return paths
-
-
-def stat_token(path: Path) -> str:
-    try:
-        st = path.stat()
-        return f"{path}:{st.st_mtime_ns}:{st.st_size}"
-    except OSError:
-        return f"{path}:missing"
-
-
-def tail_text(path: Path, n: int = 20) -> str:
-    if not path.is_file():
-        return ""
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    return "\n".join(lines[-n:])
+from adapters.common import compute_fingerprint  # noqa: E402
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Fingerprint main-task progress.")
+    parser = argparse.ArgumentParser(
+        description="Fingerprint main-task progress. Includes snapshot errors and transcript size so a thinking-only session does not look hard-stuck."
+    )
     parser.add_argument("--workspace", default=".")
     parser.add_argument("--file-index", help="FILE_INDEX.md to include mtimes")
     parser.add_argument("--progress", help="Optional progress.md to tail")
+    parser.add_argument("--snapshot", help="Last snapshot markdown; hashes the Errors section")
+    parser.add_argument("--transcript", help="Main-session transcript; hashes size+mtime")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
-    workspace = Path(args.workspace).resolve()
-    parts = [
-        run_git(workspace, ["rev-parse", "HEAD"]),
-        run_git(workspace, ["status", "--porcelain"]),
-        run_git(workspace, ["diff", "--stat"]),
-    ]
-    if args.file_index:
-        index = Path(args.file_index)
-        root = workspace
-        for raw in file_index_paths(index):
-            path = raw if raw.is_absolute() else root / raw
-            parts.append(stat_token(path))
-    if args.progress:
-        parts.append(tail_text(Path(args.progress)))
-
-    blob = "\n".join(parts).encode("utf-8")
-    digest = hashlib.sha256(blob).hexdigest()
-    payload = {
-        "fingerprint": digest,
-        "workspace": str(workspace),
-        "head": run_git(workspace, ["rev-parse", "HEAD"]).strip(),
-        "dirty": bool(run_git(workspace, ["status", "--porcelain"]).strip()),
-    }
+    payload = compute_fingerprint(
+        Path(args.workspace).resolve(),
+        file_index=Path(args.file_index) if args.file_index else None,
+        progress=Path(args.progress) if args.progress else None,
+        snapshot=Path(args.snapshot) if args.snapshot else None,
+        transcript=Path(args.transcript) if args.transcript else None,
+    )
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
-        print(digest)
+        print(payload["fingerprint"])
     return 0
 
 

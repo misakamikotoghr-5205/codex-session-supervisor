@@ -33,9 +33,11 @@ Stuck is a **verdict with evidence**, not a vibe.
 - `git rev-parse HEAD`
 - `git status --porcelain`
 - `git diff --stat`
-- mtimes of files in `FILE_INDEX.md` (if present)
-- last snapshot error list
-- last 20 lines of the main progress file, if any
+- mtimes of files in `FILE_INDEX.md` (if present, `--file-index`)
+- last snapshot error list (`--snapshot`, the `## Errors` section)
+- transcript size + mtime (`--transcript`) so a thinking-only session that only grows the JSONL does not look hard-stuck
+- last 20 lines of the main progress file, if any (`--progress`)
+- when the workspace is **not a git repo**, mtimes of recent working-tree files so persist/fingerprint still move
 
 Store the hex in `OVERVIEW.md` and in the snapshot. Unchanged hex + no new errors = hard stuck on the next tick, unless a long job is explicitly in progress **and** its log file grew.
 
