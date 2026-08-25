@@ -20,11 +20,16 @@
 
 ## Status
 
-- phase: identify | search | snapshot | nodes | recover | chore | act | schedule | complete
+- phase: identify | history | understand | fill | route | align | act | schedule | complete
 - stuck_verdict: healthy | slow | stuck | blocked | complete
 - last_fingerprint:
 - last_snapshot:
-- last_act: sent | queued | needs_host_tool | unavailable | skipped
+- last_act: sent | queued | needs_host_tool | unavailable | skipped | recorded
+- alignment: on-route | deviate
+- understanding: [UNDERSTANDING.md](UNDERSTANDING.md)
+- route: [ROUTE.md](ROUTE.md)
+- ledger: [LEDGER.md](LEDGER.md)
+- store: store.sqlite
 
 ## Stuck verdict
 
@@ -42,7 +47,7 @@
 
 ## Papers
 
-Every row needs a purpose. Do not leave purpose blank.
+Master tagged list: [LEDGER.md](LEDGER.md). Do not dump the db here.
 
 | title | url | purpose | serves_node | one-line use |
 |---|---|---|---|---|
@@ -50,7 +55,7 @@ Every row needs a purpose. Do not leave purpose blank.
 
 ## Skills
 
-Every row needs a purpose. Open SKILL.md before keeping a row.
+Master tagged list: [LEDGER.md](LEDGER.md). Do not dump the db here.
 
 | name | url | purpose | serves_node | one-line use |
 |---|---|---|---|---|
@@ -73,11 +78,19 @@ See [FILE_INDEX.md](FILE_INDEX.md). That table marks original files without edit
 
 ## Search volume
 
+- paper_floor: 500
+- skill_floor: 500
+- papers_in_db:
+- skills_in_db:
+- papers_remaining:
+- skills_remaining:
+- floor_met: false
 - initial_queries:
 - expansion_queries:
 - papers_kept:
 - skills_kept:
 - log: [SEARCH_LOG.md](SEARCH_LOG.md)
+- store: store.sqlite
 
 ## Next supervisor action
 

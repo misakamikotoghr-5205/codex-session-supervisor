@@ -8,6 +8,22 @@
 - updated_at:
 - rollback_sha: none
 
+## Progress
+
+Current progress for this milestone only. Not the whole ledger.
+
+## What moved
+
+What changed since the last tick.
+
+## Pros
+
+-
+
+## Cons
+
+-
+
 ## What this node is
 
 One paragraph. What the main session was trying to do.

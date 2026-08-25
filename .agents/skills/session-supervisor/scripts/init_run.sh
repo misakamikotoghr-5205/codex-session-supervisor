@@ -50,6 +50,9 @@ copy_tpl "$TPL/OVERVIEW.md" "$DEST/OVERVIEW.md"
 copy_tpl "$TPL/SEARCH_LOG.md" "$DEST/SEARCH_LOG.md"
 copy_tpl "$TPL/FILE_INDEX.md" "$DEST/FILE_INDEX.md"
 copy_tpl "$TPL/DIRECTIVES.md" "$DEST/DIRECTIVES.md"
+copy_tpl "$TPL/UNDERSTANDING.md" "$DEST/UNDERSTANDING.md"
+copy_tpl "$TPL/ROUTE.md" "$DEST/ROUTE.md"
+copy_tpl "$TPL/LEDGER.md" "$DEST/LEDGER.md"
 
 if [[ ! -f "$DEST/TARGET.md" ]]; then
   cat > "$DEST/TARGET.md" <<EOF
@@ -72,6 +75,7 @@ If no transcript is reachable or readable, set kind: workspace-only and say that
 The worker tree does not have to be a git repo.
 ACT: run scripts/act_session.py after writing DIRECTIVES.md. If the host cannot send, keep DIRECTIVES.md and record unavailable.
 Auto (default): run scripts/auto_tick.py and self-wake. Manual: one tick and stop. Do not sleep 10 minutes.
+Spine: scripts/spine.py history/fill/route/align/ledger. Local db: store.sqlite. Floor: 500 papers + 500 skills.
 EOF
 fi
 

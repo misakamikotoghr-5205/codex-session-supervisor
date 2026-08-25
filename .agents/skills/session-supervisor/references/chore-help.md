@@ -61,7 +61,7 @@ Read this file when you next act. Do not treat it as user style prose.
 - paper/skill rows with purpose recovery/tooling
 ```
 
-If the main session cannot see `.supervisor/` (different VM), ACT still delivers the blocker / next-steps excerpt. Do not paste the whole overview. After a running turn finishes, retry send.
+If the main session cannot see `.supervisor/` (different VM), ACT still delivers the blocker / next-steps excerpt. Do not paste the whole overview or ledger. After a running turn finishes, retry send. Route changes search `store.sqlite` first.
 
 ## Side-branch patches
 

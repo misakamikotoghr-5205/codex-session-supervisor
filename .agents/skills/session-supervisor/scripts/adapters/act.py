@@ -76,6 +76,7 @@ class ActRequest:
     interrupt: bool = False
     dry_run: bool = False
     verdict: str = ""
+    intent: str = ""
 
 
 @dataclass
@@ -182,12 +183,14 @@ def decide(request: ActRequest) -> ActResult | None:
             who=who,
         )
 
+    if request.intent == "record":
+        return gate("recorded", "on-route: record only; do not pause or rewrite the feature")
     if cls == "busy" and not request.interrupt:
         return gate(
             "queued",
             "main session is still running; do not hijack mid-turn (Cloud 409 / busy)",
         )
-    if request.force:
+    if request.force or request.intent == "pause":
         return None
     # paused / idle / waiting always resume; unknown + not growing classifies as idle
     if status in {"paused", "idle", "waiting", "stuck", "blocked", "error"} or cls == "idle":

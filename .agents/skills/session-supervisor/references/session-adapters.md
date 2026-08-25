@@ -9,6 +9,7 @@ scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|cl
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
 scripts/act_session.py --kind … --id … --status … --directives .supervisor/<run-id>/DIRECTIVES.md
 scripts/auto_tick.py --mode auto|manual --host auto --kind … --id … --status … --verdict … --directives .supervisor/<run-id>/DIRECTIVES.md
+scripts/spine.py history|fill|status|route|align|change|ledger --run-dir .supervisor/<run-id>
 ```
 
 If an adapter finds nothing, or the transcript is unreadable, write `kind: workspace-only` in `TARGET.md` and supervise from the worker tree (git optional). Lack of a transcript is not permission to guess intent.

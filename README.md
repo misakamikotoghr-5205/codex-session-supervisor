@@ -6,17 +6,16 @@ A **session-supervisor skill** for a **new conversation** that supervises **anot
 
 It is host-agnostic. The same skill body works from Codex, Cursor, Claude Code, and Grok. Thin adapters discover transcripts; they do not change the supervisor loop.
 
-It does not implement the main feature. It:
+It is an objective bystander. It does not implement the main feature. It:
 
-1. Runs a **high-volume** web search for papers and `SKILL.md` skills
-2. Reads the other session (transcripts stay read-only)
-3. Detects recoverable **nodes**, marks original files by citation, and writes one md per node
-4. Maintains an **overview md** that indexes every node, paper, and skill — each with a **purpose**
-5. Detects whether the main task is **stuck**
-6. If stuck, reads the overview for a remedy first; only then expands the search
-7. Helps the main conversation with **chores** (repro, isolate, directives, side-branch patch)
-8. **ACT**: delivers `DIRECTIVES.md` into the other session and resumes it when paused/idle
-9. Stays in **`auto`** mode: self-wakes for the next tick (not a 10-minute sleep)
+1. Reads the **full** main-session history (not a tail snapshot)
+2. Writes `UNDERSTANDING.md` with tagged claims
+3. Fills a **local SQLite db** to a hard floor of **500 papers + 500 skills**
+4. Writes `ROUTE.md`, then records on-route or **pauses at the next node** on deviate
+5. Changes/rollbacks **db-first**, then web; recurring problems raise the search quota
+6. Keeps a tagged master `LEDGER.md` and split node mds (progress + pros/cons)
+7. **ACT**: pause / nudge / resume. Never becomes the implementer
+8. Stays in **`auto`** mode: self-wakes for the next tick
 
 This exists because the hosts do not ship a first-party “watch the other live session, log nodes, recover from markdown” skill.
 
@@ -75,13 +74,17 @@ The supervisor creates:
   OVERVIEW.md          # source of truth
   SEARCH_LOG.md
   FILE_INDEX.md        # original files marked without editing them
-  DIRECTIVES.md        # notes for the main session when stuck
-  act-log.jsonl        # every send/resume attempt (secrets redacted)
-  PENDING_SEND.json    # when the host must call SendToAgent
-  SCHEDULE.md          # auto / manual wake plan
+  UNDERSTANDING.md     # objective full-history reading
+  ROUTE.md             # milestones + floor progress
+  LEDGER.md            # master tagged index
+  store.sqlite         # papers, skills, claims, milestones
+  DIRECTIVES.md        # pause / nudge notes
+  act-log.jsonl
+  PENDING_SEND.json
+  SCHEDULE.md
   schedule-log.jsonl
-  PENDING_WAKE.json    # subscribe_timer / /loop / routine
-  nodes/N00X-*.md
+  PENDING_WAKE.json
+  nodes/<id>.md        # split: progress, pros, cons
   snapshots/<utc>.md
   chores/
 ```
@@ -97,8 +100,9 @@ If no transcript is reachable, set `kind: workspace-only` and supervise from git
 ```text
 scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
-scripts/act_session.py --kind … --id … --status paused|idle|running --directives .supervisor/<run-id>/DIRECTIVES.md
+scripts/act_session.py --kind … --id … --status paused|idle|running --intent pause|nudge|record --directives .supervisor/<run-id>/DIRECTIVES.md
 scripts/auto_tick.py --mode auto|manual --host auto --kind … --id … --status … --verdict … --directives .supervisor/<run-id>/DIRECTIVES.md
+scripts/spine.py history|fill|route|align|change|ledger --run-dir .supervisor/<run-id>
 ```
 
 Layouts and citations: [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md).
@@ -149,7 +153,7 @@ Cadence: **90s** when stuck/paused, **180s** when healthy. **`manual`** is one t
 
 If `Read()` refuses `/home/box/agent-data/agent-transcripts`, still run the Python scripts. If those also cannot read the file, use `--kind workspace-only --workspace <worker-root>`. Persist under `.supervisor/<run-id>/` even when the worker tree is not a git repo. Do not require `cursor/session-supervisor-<run-id>`.
 
-`validate_overview.py --strict-search-counts` is **tick 1 only**, after the 24-query sweep. A fresh template must pass without that flag.
+The first-phase floor is **500 papers + 500 skills** in `store.sqlite` (batched; remaining counts go in `ROUTE.md`). Do not invent rows. `validate_overview.py --strict-search-counts` is leftover and must not be used on a fresh template.
 
 Prove listing locally:
 
@@ -157,17 +161,18 @@ Prove listing locally:
 python3 .agents/skills/session-supervisor/scripts/tests/test_adapters.py
 python3 .agents/skills/session-supervisor/scripts/tests/test_act.py
 python3 .agents/skills/session-supervisor/scripts/tests/test_auto.py
+python3 .agents/skills/session-supervisor/scripts/tests/test_spine.py
 python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 ```
 
 ## Rules the skill enforces
 
-- **24 distinct queries** on the first tick (8 papers, 8 skills, 8 adjacent). A handful of searches is a failed tick.
-- Every kept paper and skill has a purpose: `diagnose`, `algorithm`, `eval`, `harness`, `recovery`, `tooling`, `architecture`, or `negative`.
-- Main-session rollouts and transcripts are **read-only**.
-- Original source files are **cited in FILE_INDEX.md**, not annotated in place.
-- Stuck recovery order: **overview → expand search → chore → ACT**.
-- Chores go on a side branch or into `DIRECTIVES.md`. ACT delivers that note and may resume the other session. The supervisor does not take over the feature.
+- **Full history first**, then `UNDERSTANDING.md`.
+- **500 papers + 500 skills** in `store.sqlite`. Gaps are logged, not padded.
+- On-route: record only. Deviate: **pause at the next node**.
+- Change/rollback: **local db first**, then web. Recurring problems raise the quota.
+- Master `LEDGER.md` is the tagged index. Split node mds hold progress + pros/cons.
+- The supervisor does not take over the feature.
 
 ## Layout
 
@@ -183,6 +188,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     read-only-contract.md
     session-adapters.md
     auto-mode.md
+    spine.md
     node-detection.md
     stuck-detection.md
     chore-help.md
@@ -193,6 +199,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     snapshot_session.py
     act_session.py
     auto_tick.py
+    spine.py
     fingerprint_progress.py
     validate_overview.py
     adapters/

@@ -34,6 +34,11 @@ def main() -> int:
         help="Worker run state: running|paused|idle|waiting|finished|...",
     )
     parser.add_argument("--verdict", default="", help="Stuck verdict from OVERVIEW.md")
+    parser.add_argument(
+        "--intent",
+        default="",
+        help="nudge|resume|pause|record. record = on-route (no send). pause = stop at next node.",
+    )
     parser.add_argument("--workspace", default=".", help="Worker workspace (git optional)")
     parser.add_argument("--directives", help="DIRECTIVES.md to turn into the nudge")
     parser.add_argument("--message", help="Override nudge text (still redacted in the log)")
@@ -69,6 +74,7 @@ def main() -> int:
         interrupt=args.interrupt,
         dry_run=args.dry_run,
         verdict=args.verdict,
+        intent=args.intent,
     )
     result = act(request)
 

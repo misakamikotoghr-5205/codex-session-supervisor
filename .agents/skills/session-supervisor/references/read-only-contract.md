@@ -18,6 +18,7 @@ Allowed:
 - **Deliver** `DIRECTIVES.md` into the main session (ACT) when a documented backend can send
 - **Resume / continue** a paused, idle, or waiting main session with that directive
 - **Self-wake this supervisor** in `auto` mode via a documented host timer (`subscribe_timer`, `/loop`, CronCreate, Grok `/loop` / routine, or `SUPERVISOR_WAKE_HOOK`)
+- Write `UNDERSTANDING.md`, `ROUTE.md`, `LEDGER.md`, and `store.sqlite` under `.supervisor/<run-id>/`
 
 Forbidden:
 

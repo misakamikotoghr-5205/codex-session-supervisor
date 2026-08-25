@@ -6,17 +6,16 @@
 
 它对宿主中立。同一份 skill 正文可在 Codex、Cursor、Claude Code、Grok 里用。薄适配器只负责发现会话，不改监督循环。
 
-监督者不当主实现者。它会：
+监督者是客观旁观者，不当主实现者。它会：
 
-1. 先在网上做**足够大检索量**的论文和 `SKILL.md` 搜索
-2. 读取另一个会话（transcript 仍只读，不改原文件）
-3. 自动判断节点，标记原文件（只做引用，不改源码），并为每个节点写出 md
-4. 维护一份**总览 md**：记录每个节点的 md，以及相关论文和 skills（每一条都标注用途）
-5. 自动判断主任务是否卡住
-6. 卡住时先读总览找解决方案；没有再用网络扩检索
-7. 帮主对话处理杂活（复现、隔离失败、写指令、在 side branch 上打补丁）
-8. **ACT**：把 `DIRECTIVES.md` 送进主会话，并在暂停/空闲时 resume
-9. 默认 **`auto`**：自己叫醒下一轮（不是空等 10 分钟）
+1. 先读主会话的**全部历史**（不是最后几条）
+2. 写出带标签的 `UNDERSTANDING.md`
+3. 把至少 **500 篇论文 + 500 个 skill** 写入本地 SQLite
+4. 写出 `ROUTE.md`；在路线上只记录，偏离则在下一节点 **暂停**
+5. 改路线 / 回滚：**先查本地库**，不够再上网；同一问题重复则加大检索量
+6. 总账 `LEDGER.md`（统计+标签）和拆分节点 md（进度、利弊）
+7. **ACT**：暂停 / 催促 / 恢复
+8. 默认 **`auto`**：自己叫醒下一轮
 
 各宿主官方都没有现成的「盯另一个长期会话 + 记节点 md + 卡住先读旧文档」skill，所以才有这一份。
 
@@ -75,13 +74,17 @@ Grok **不会**自动读取项目里的 `.agents/skills`。项目级必须装 `.
   OVERVIEW.md          # 总览，唯一真相源
   SEARCH_LOG.md
   FILE_INDEX.md        # 标记原文件，不改源码
-  DIRECTIVES.md        # 卡住时给主会话的指令
-  act-log.jsonl        # 每次发送/恢复（密钥已打码）
-  PENDING_SEND.json    # 宿主需要调用 SendToAgent 时
-  SCHEDULE.md          # auto / manual 叫醒计划
+  UNDERSTANDING.md     # 全历史客观阅读
+  ROUTE.md             # 里程碑 + 500/500 进度
+  LEDGER.md            # 总账（标签+短说明）
+  store.sqlite
+  DIRECTIVES.md
+  act-log.jsonl
+  PENDING_SEND.json
+  SCHEDULE.md
   schedule-log.jsonl
-  PENDING_WAKE.json    # subscribe_timer / /loop / routine
-  nodes/N00X-*.md
+  PENDING_WAKE.json
+  nodes/<id>.md
   snapshots/<utc>.md
   chores/
 ```
@@ -97,8 +100,9 @@ Grok **不会**自动读取项目里的 `.agents/skills`。项目级必须装 `.
 ```text
 scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|claude|grok-build
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
-scripts/act_session.py --kind … --id … --status paused|idle|running --directives .supervisor/<run-id>/DIRECTIVES.md
+scripts/act_session.py --kind … --id … --status paused|idle|running --intent pause|nudge|record --directives .supervisor/<run-id>/DIRECTIVES.md
 scripts/auto_tick.py --mode auto|manual --host auto --kind … --id … --status … --verdict … --directives .supervisor/<run-id>/DIRECTIVES.md
+scripts/spine.py history|fill|route|align|change|ledger --run-dir .supervisor/<run-id>
 ```
 
 路径与出处见 [`.agents/skills/session-supervisor/references/session-adapters.md`](.agents/skills/session-supervisor/references/session-adapters.md)。
@@ -149,7 +153,7 @@ Cloud 跟进需要 `CURSOR_API_KEY`（官方 `POST /v1/agents/{id}/runs`；Cloud
 
 如果宿主 `Read()` 拒绝 `/home/box/agent-data/agent-transcripts`，仍要跑 Python 脚本。脚本也读不到时用 `--kind workspace-only --workspace <worker-root>`。即使 worker 目录不是 git 仓库，也只写 `.supervisor/<run-id>/`，不要要求 `cursor/session-supervisor-<run-id>`。
 
-`validate_overview.py --strict-search-counts` **只用于第一轮**、而且必须已经做完 24 条检索。空白模板不能带这个旗标。
+第一阶段硬底线是 `store.sqlite` 里 **500 篇论文 + 500 个 skill**（可分页，ROUTE 写剩余量）。不要编造行。空白模板不要带 `--strict-search-counts`。
 
 本地验证列举：
 
@@ -157,17 +161,18 @@ Cloud 跟进需要 `CURSOR_API_KEY`（官方 `POST /v1/agents/{id}/runs`；Cloud
 python3 .agents/skills/session-supervisor/scripts/tests/test_adapters.py
 python3 .agents/skills/session-supervisor/scripts/tests/test_act.py
 python3 .agents/skills/session-supervisor/scripts/tests/test_auto.py
+python3 .agents/skills/session-supervisor/scripts/tests/test_spine.py
 python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
 ```
 
 ## Skill 强制执行的规则
 
-- 第一轮必须做 **24 条不同检索**（论文 8 + skills 8 + 相邻 8）。只搜三五下算失败。
-- 每篇留下的论文、每个留下的 skill 都必须标注用途：`diagnose`、`algorithm`、`eval`、`harness`、`recovery`、`tooling`、`architecture`、`negative`。
-- 主会话的 rollout / transcript **只读**。
-- 原文件只在 `FILE_INDEX.md` 里标记，不往源码里插注释。
-- 卡住后的顺序：**先读总览 → 没有方案再扩检索 → 杂活 → ACT 发送/恢复**。 Healthy 且仍在跑则入队，不打断当前回合。
-- 杂活只进 side branch 或 `DIRECTIVES.md`。ACT 会把指令送进主会话并可 resume。监督者不能接管主功能实现。
+- 先读**全部历史**，再写 `UNDERSTANDING.md`。
+- 本地库硬底线：**500 论文 + 500 skill**。失败记 gap，不灌水。
+- 在路线上只记录；偏离则在下一节点**暂停**。
+- 改路线 / 回滚：**先查本地库**，再上网。同一问题重复则加大检索量。
+- 总账 `LEDGER.md` 做标签索引；拆分 md 写进度和利弊。
+- 监督者不能接管主功能实现。
 
 ## 目录
 
@@ -183,6 +188,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     read-only-contract.md
     session-adapters.md
     auto-mode.md
+    spine.md
     node-detection.md
     stuck-detection.md
     chore-help.md
@@ -193,6 +199,7 @@ python3 .agents/skills/session-supervisor/scripts/tests/run_dry_run.py
     snapshot_session.py
     act_session.py
     auto_tick.py
+    spine.py
     fingerprint_progress.py
     validate_overview.py
     adapters/
