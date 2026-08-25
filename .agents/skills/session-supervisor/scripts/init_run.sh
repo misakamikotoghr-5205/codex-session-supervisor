@@ -64,7 +64,8 @@ if [[ ! -f "$DEST/TARGET.md" ]]; then
 - identified_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 Implemented kinds: codex-rollout | cursor-cloud | cursor-local | grok-bot | claude-project | grok-build | workspace-only
-If no transcript is reachable, set kind: workspace-only and say that here.
+If no transcript is reachable or readable, set kind: workspace-only and say that here.
+The worker tree does not have to be a git repo.
 EOF
 fi
 

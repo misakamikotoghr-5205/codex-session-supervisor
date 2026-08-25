@@ -103,7 +103,10 @@ def render(md: dict) -> str:
         lines.extend(f"- {path}" for path in files)
     else:
         lines.append("_none_")
-    lines += ["", "## Git status", "", "```", md["git"]["status"] or "(clean or not a git repo)", "```", ""]
+    git_status = md["git"]["status"]
+    if not md["git"].get("is_git"):
+        git_status = "not a git repo — persist under .supervisor/<run-id>/ only"
+    lines += ["", "## Git status", "", "```", git_status, "```", ""]
     lines += ["## Diff stat", "", "```", md["git"]["diffstat"] or "(none)", "```", ""]
     return "\n".join(lines) + "\n"
 
@@ -154,10 +157,14 @@ def main() -> int:
     elif kind != "auto":
         kind = resolve_kind(kind)
 
+    note_missing = ""
     if path is not None and kind != "workspace-only" and not path.exists():
-        raise SystemExit(f"session path not found: {path}")
+        kind = "workspace-only"
+        note_missing = f"Session path not found: {path}. Degrading to workspace-only."
 
-    summary = snapshot_summary(path, kind, args.tail)
+    summary = snapshot_summary(path, kind, args.tail, workspace=workspace)
+    if note_missing:
+        summary["note"] = f"{note_missing} {summary.get('note') or ''}".strip()
     git = git_fingerprint(workspace)
     files = unique_keep_order(list(summary.get("files_touched") or []) + git_status_files(workspace))
     fp = compute_fingerprint(

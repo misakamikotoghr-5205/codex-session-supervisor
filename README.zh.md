@@ -104,7 +104,9 @@ scripts/snapshot_session.py --kind … --id … --path … --workspace … --out
 | `grok-bot` | `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` 以及其他配置根目录 |
 | `workspace-only` | 只看 git 和工作区证据 |
 
-`--exclude-id` / `SUPERVISOR_SELF_ID` 用来排除本监督会话。`sand-subagent-*` 不当主会话。Cursor Cloud 和 Grok Bot：只观察，不要回复、打断或 resume。
+`--exclude-id` / `SUPERVISOR_SELF_ID` 用来排除本监督会话。`sand-subagent-*` 不当主会话。`--workspace <worker-root>` 会把匹配该工作区的会话排到前面，避免无关的 Codex rollout 盖住 Grok Bot。Cursor Cloud MCP 只在有 `bcId` 时使用；box / Grok Bot 演练通常没有。Cursor Cloud 和 Grok Bot：只观察，不要回复、打断或 resume。
+
+如果宿主 `Read()` 拒绝 `/home/box/agent-data/agent-transcripts`，仍要跑 Python 脚本。脚本也读不到时用 `--kind workspace-only --workspace <worker-root>`。即使 worker 目录不是 git 仓库，也只写 `.supervisor/<run-id>/`，不要要求 `cursor/session-supervisor-<run-id>`。
 
 `validate_overview.py --strict-search-counts` **只用于第一轮**、而且必须已经做完 24 条检索。空白模板不能带这个旗标。
 

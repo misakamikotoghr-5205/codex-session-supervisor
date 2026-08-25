@@ -17,8 +17,8 @@ REPO_ROOT = Path(__file__).resolve().parents[5]
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from adapters import detect_kind, list_sessions, snapshot_summary  # noqa: E402
-from adapters.common import compute_fingerprint, redact  # noqa: E402
+from adapters import detect_kind, find_session, list_sessions, snapshot_summary  # noqa: E402
+from adapters.common import compute_fingerprint, redact, resolve_kind  # noqa: E402
 
 
 def write(path: Path, text: str) -> Path:
@@ -155,6 +155,17 @@ def build_fixture(root: Path) -> dict[str, Path]:
             {
                 "role": "user",
                 "message": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "<user_info>\nWorkspace Path: /tmp/demo\n</user_info>",
+                        }
+                    ]
+                },
+            },
+            {
+                "role": "user",
+                "message": {
                     "content": [{"type": "text", "text": "[SAND_HIDDEN_PROMPT] ignore this"}]
                 },
             },
@@ -171,7 +182,23 @@ def build_fixture(root: Path) -> dict[str, Path]:
                 "message": {
                     "content": [
                         {"type": "text", "text": "On it"},
-                        {"type": "tool_use", "name": "Grep", "input": {"pattern": "flaky"}},
+                        {
+                            "type": "tool_use",
+                            "name": "Read",
+                            "input": {"path": "/tmp/demo/t.py"},
+                        },
+                    ]
+                },
+            },
+            {
+                "role": "user",
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "is_error": True,
+                            "content": "Read refused: protected store",
+                        }
                     ]
                 },
             },
@@ -286,6 +313,7 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("flaky Cursor", by_kind["cursor-local"].first_user_intent)
         self.assertIn("flaky Grok Build", by_kind["grok-build"].first_user_intent)
         self.assertIn("flaky Grok Bot", by_kind["grok-bot"].first_user_intent)
+        self.assertEqual(by_kind["grok-bot"].cwd, "/tmp/demo")
         self.assertNotIn("ignore this", by_kind["grok-bot"].first_user_intent)
         ids = {row.id for row in rows}
         self.assertNotIn("sand-subagent-1", ids)
@@ -453,6 +481,184 @@ class AdapterTests(unittest.TestCase):
         git_only = compute_fingerprint(self.root)
         with_transcript = compute_fingerprint(self.root, transcript=self.paths["codex"])
         self.assertNotEqual(git_only["fingerprint"], with_transcript["fingerprint"])
+
+    def test_workspace_ranks_grok_bot_over_unrelated_codex(self) -> None:
+        drill_id = "347861df-b33f-481d-97c5-7d26d0a02d9f"
+        worker = self.root / "supervisor-drill-worker"
+        write(worker / "progress.md", "drill worker still implementing\n")
+        jsonl(
+            self.paths["home"]
+            / ".codex"
+            / "sessions"
+            / "2026"
+            / "08"
+            / "25"
+            / "rollout-2026-08-25T02-18-00-screambrake.jsonl",
+            [
+                {
+                    "type": "session_meta",
+                    "payload": {"id": "screambrake", "cwd": "/tmp/ScreamBrake", "source": "cli"},
+                },
+                {
+                    "type": "event_msg",
+                    "payload": {"type": "user_message", "message": "Unrelated ScreamBrake work"},
+                },
+            ],
+        )
+        jsonl(
+            self.paths["agent_data"] / drill_id / f"{drill_id}.jsonl",
+            [
+                {
+                    "role": "user",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": (
+                                    "<user_info>\nWorkspace Path: "
+                                    f"{worker}\n</user_info>"
+                                ),
+                            }
+                        ]
+                    },
+                },
+                {
+                    "role": "user",
+                    "message": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "<user_query>\nImplement the drill worker\n</user_query>",
+                            }
+                        ]
+                    },
+                },
+                {
+                    "role": "assistant",
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": "Writing files"},
+                            {
+                                "type": "tool_use",
+                                "name": "Write",
+                                "input": {"path": str(worker / "app.py")},
+                            },
+                        ]
+                    },
+                },
+            ],
+        )
+        ranked = list_sessions(
+            kinds=["auto"],
+            workspace=str(worker),
+            limit=1,
+        )
+        self.assertEqual(ranked[0].kind, "grok-bot")
+        self.assertEqual(ranked[0].id, drill_id)
+        self.assertEqual(ranked[0].cwd, str(worker))
+        found = find_session(drill_id, kinds=["grok-bot"])
+        self.assertIsNotNone(found)
+        self.assertEqual(found.id, drill_id)
+        summary = snapshot_summary(Path(found.path), "grok-bot", tail=8, workspace=worker)
+        self.assertIn("Implement the drill worker", summary["last_user"])
+        self.assertIn("Write", summary["recent_tools"])
+        self.assertIn(str(worker / "app.py"), summary["files_touched"])
+
+    def test_snapshot_grok_bot_tool_result_and_alias(self) -> None:
+        self.assertEqual(resolve_kind("grok-bot-cursor-transcript"), "grok-bot")
+        summary = snapshot_summary(self.paths["grok_bot"], "grok-bot-cursor-transcript", tail=8)
+        self.assertEqual(summary["kind"], "grok-bot")
+        self.assertIn("Fix the flaky Grok Bot test", summary["last_user"])
+        self.assertIn("Read", summary["recent_tools"])
+        self.assertIn("/tmp/demo/t.py", summary["files_touched"])
+        self.assertTrue(any("protected store" in err for err in summary["errors"]))
+        target = write(
+            self.root / "TARGET.md",
+            "# Target\n\n- kind: grok-bot-cursor-transcript\n- id: bot-99\n",
+        )
+        overview = write(
+            self.root / "alias-overview.md",
+            """# Supervisor overview
+
+- main_session_kind: grok-bot-cursor-transcript
+
+## Goal
+- user_goal: watch grok bot
+
+## Status
+- phase: snapshot
+
+## Stuck verdict
+- status: healthy
+
+## Nodes
+| id | kind | status | slug | node md | original files | purpose of this node |
+|---|---|---|---|---|---|---|
+| N001 | goal | open | restated-goal | [n.md](n.md) | — | restates what done means |
+
+## Papers
+| title | url | purpose | serves_node | one-line use |
+|---|---|---|---|---|
+
+## Skills
+| name | url | purpose | serves_node | one-line use |
+|---|---|---|---|---|
+
+## Blockers and remedies
+| blocker | first_seen | overview_remedy | source_row | tried | outcome |
+|---|---|---|---|---|---|
+
+## Search volume
+- initial_queries: 0
+- papers_kept: 0
+- skills_kept: 0
+""",
+        )
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_DIR / "validate_overview.py"),
+                str(overview),
+                "--target",
+                str(target),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_unreadable_transcript_and_nongit_workspace(self) -> None:
+        worker = self.root / "nongit-worker"
+        write(worker / "progress.md", "still writing the worker files\n")
+        write(worker / "app.py", "print('hi')\n")
+        locked = write(worker / "locked.jsonl", '{"role":"user"}\n')
+        locked.chmod(0)
+        try:
+            summary = snapshot_summary(locked, "grok-bot", tail=8, workspace=worker)
+            text = subprocess.check_output(
+                [
+                    sys.executable,
+                    str(SCRIPT_DIR / "snapshot_session.py"),
+                    "--kind",
+                    "workspace-only",
+                    "--workspace",
+                    str(worker),
+                ],
+                env=self.env,
+                text=True,
+            )
+        finally:
+            locked.chmod(0o644)
+        self.assertEqual(summary["kind"], "workspace-only")
+        self.assertTrue(summary.get("unreadable") or "unreadable" in (summary.get("note") or "").lower())
+        self.assertIn("not a git repo", text)
+        self.assertIn("still writing the worker files", text)
+        first = compute_fingerprint(worker)
+        write(worker / "app.py", "print('changed')\n")
+        second = compute_fingerprint(worker)
+        self.assertFalse(first["is_git"])
+        self.assertNotEqual(first["fingerprint"], second["fingerprint"])
 
 
 if __name__ == "__main__":

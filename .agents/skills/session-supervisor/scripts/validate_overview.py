@@ -69,6 +69,26 @@ TARGET_KINDS = {
     "workspace-only",
 }
 
+KIND_ALIASES = {
+    "codex": "codex-rollout",
+    "codex-rollout": "codex-rollout",
+    "cursor-cloud": "cursor-cloud",
+    "cursor-local": "cursor-local",
+    "grok-bot": "grok-bot",
+    "grok-agent": "grok-bot",
+    "grok-bot-cursor-transcript": "grok-bot",
+    "claude": "claude-project",
+    "claude-code": "claude-project",
+    "claude-project": "claude-project",
+    "grok-build": "grok-build",
+    "workspace": "workspace-only",
+    "workspace-only": "workspace-only",
+}
+
+
+def canonical_kind(raw: str) -> str:
+    return KIND_ALIASES.get(raw, raw)
+
 KIND_LINE_RE = re.compile(
     r"(?:^|\n)(?:-\s*)?(?:main_session_kind|kind)\s*:\s*`?([A-Za-z0-9_-]+)`?",
     re.I,
@@ -128,9 +148,9 @@ def validate_target(path: Path) -> list[str]:
     match = KIND_LINE_RE.search(text)
     if not match:
         return ["TARGET.md missing kind:"]
-    kind = match.group(1)
+    kind = canonical_kind(match.group(1))
     if kind not in TARGET_KINDS:
-        return [f"TARGET.md kind '{kind}' is not an implemented adapter"]
+        return [f"TARGET.md kind '{match.group(1)}' is not an implemented adapter"]
     if kind == "workspace-only" and "workspace" not in text.lower():
         return ["workspace-only TARGET.md must say that no transcript was reachable"]
     return []
@@ -157,7 +177,7 @@ def main() -> int:
         if heading not in text:
             errors.append(f"missing heading {heading}")
     kind_match = KIND_LINE_RE.search(text)
-    if kind_match and kind_match.group(1) not in TARGET_KINDS:
+    if kind_match and canonical_kind(kind_match.group(1)) not in TARGET_KINDS:
         errors.append(f"main_session_kind '{kind_match.group(1)}' is not an implemented adapter")
     if args.target:
         errors.extend(validate_target(Path(args.target)))

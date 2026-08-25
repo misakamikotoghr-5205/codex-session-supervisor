@@ -26,7 +26,15 @@ Forbidden:
 
 ## How to find the main session
 
-Prefer the id the user gave. Otherwise discover with `scripts/list_sessions.py`. Match on cwd, first user intent, recent mtime, and **not** this supervisor conversation. Adapter layouts and citations: [session-adapters.md](session-adapters.md).
+Prefer the id or transcript path the user gave. Otherwise discover with:
+
+```text
+scripts/list_sessions.py --kind auto --workspace <worker-root> --exclude-id <self>
+```
+
+Match on extracted cwd / workspace path, first user intent, recent mtime, and **not** this supervisor conversation. Unrelated Codex rollouts are noise. Cursor Cloud MCP is only for a `bcId` / agent URL. Adapter layouts and citations: [session-adapters.md](session-adapters.md).
+
+The host `Read()` tool may refuse `/home/box/agent-data/agent-transcripts`. Use the Python scripts. If those also cannot read the file, set `kind: workspace-only`.
 
 ### Codex CLI (`codex-rollout`)
 
@@ -60,7 +68,9 @@ One known extra layout (not the only Cursor path):
 /home/box/agent-data/agent-transcripts/<id>/<id>.jsonl
 ```
 
-Lines are `{role, message.content[]}`. Skip `[SAND_HIDDEN_PROMPT]`. Exclude `sand-subagent-*` and this supervisor id (`--exclude-id` / `SUPERVISOR_SELF_ID`). Also `$HOME/agent-data/agent-transcripts` and `SUPERVISOR_GROK_AGENT_ROOTS`.
+Lines are `{role, message.content[text|tool_use|tool_result]}`. Skip `[SAND_HIDDEN_PROMPT]`. Exclude `sand-subagent-*` and this supervisor id (`--exclude-id` / `SUPERVISOR_SELF_ID`). Also `$HOME/agent-data/agent-transcripts` and `SUPERVISOR_GROK_AGENT_ROOTS`. Extract cwd from `<user_info>` / `Workspace Path`. `grok-bot-cursor-transcript` is an alias, not a separate kind.
+
+Do not use `codex resume` or Cloud `batch-fetch-details` for this layout. There is no `bcId`.
 
 ### Cursor Cloud (`cursor-cloud`)
 
@@ -86,14 +96,14 @@ If status is `RUNNING`, observe only. Never hijack.
 
 ### Shared workspace fallback (`workspace-only`)
 
-If no transcript is reachable, supervise from evidence:
+Use this when no transcript is reachable, the file is unreadable, or the worker tree is not a git repo:
 
-- `git log --oneline --stat`
-- `git status --short`
-- existing progress files
+- recent working-tree files by mtime (git is optional)
+- `progress.md` / `.agent/` / notes if present
 - test output and logs
+- `git log` / `git status` only when the tree actually is a repo
 
-Say so in `TARGET.md`. Lack of a transcript is not permission to guess intent.
+Say so in `TARGET.md`. Persist under `.supervisor/<run-id>/` only. Lack of a transcript is not permission to guess intent.
 
 ## Snapshot rules
 

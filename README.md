@@ -104,7 +104,9 @@ Layouts and citations: [`.agents/skills/session-supervisor/references/session-ad
 | `grok-bot` | `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` and other configured roots |
 | `workspace-only` | git and working-tree evidence |
 
-`--exclude-id` / `SUPERVISOR_SELF_ID` skip this supervisor session. `sand-subagent-*` is never treated as a main. Cursor Cloud and Grok Bot: observe only; do not reply, interrupt, or resume.
+`--exclude-id` / `SUPERVISOR_SELF_ID` skip this supervisor session. `sand-subagent-*` is never treated as a main. `--workspace <worker-root>` ranks the matching session first so unrelated Codex rollouts do not hide a Grok Bot worker. Cursor Cloud MCP is only for a `bcId`; box / Grok Bot drills have none. Cursor Cloud and Grok Bot: observe only; do not reply, interrupt, or resume.
+
+If `Read()` refuses `/home/box/agent-data/agent-transcripts`, still run the Python scripts. If those also cannot read the file, use `--kind workspace-only --workspace <worker-root>`. Persist under `.supervisor/<run-id>/` even when the worker tree is not a git repo. Do not require `cursor/session-supervisor-<run-id>`.
 
 `validate_overview.py --strict-search-counts` is **tick 1 only**, after the 24-query sweep. A fresh template must pass without that flag.
 

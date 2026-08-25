@@ -31,6 +31,7 @@ KIND_ALIASES = {
     "cursor-local": "cursor-local",
     "grok-bot": "grok-bot",
     "grok-agent": "grok-bot",
+    "grok-bot-cursor-transcript": "grok-bot",
     "claude": "claude-project",
     "claude-project": "claude-project",
     "claude-code": "claude-project",
@@ -58,6 +59,17 @@ KEY_BLOB_RE = re.compile(r"(?i)\bsk-[A-Za-z0-9_-]{3,}\b")
 USER_QUERY_RE = re.compile(r"<user_query>\s*([\s\S]*?)\s*</user_query>", re.I)
 HIDDEN_PROMPT_RE = re.compile(r"\[SAND_HIDDEN_PROMPT\]")
 SUBAGENT_RE = re.compile(r"^sand-subagent-")
+CWD_RE = re.compile(
+    r"(?im)(?:workspace\s*path|cwd|current working directory|working[_ ]directory)\s*[:=]\s*([^\s<]+)"
+)
+SKIP_WALK_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".tox"}
+ALLOW_DOT_DIRS = {".agent", ".supervisor"}
+PROGRESS_CANDIDATES = (
+    "progress.md",
+    "PROGRESS.md",
+    ".agent/progress.md",
+    "NOTES.md",
+)
 
 DEFAULT_GROWING_WINDOW = 180
 
@@ -297,15 +309,170 @@ def role_message_assistant_text(rec: dict[str, Any]) -> str:
     return text
 
 
-def role_message_tools(rec: dict[str, Any]) -> list[str]:
-    names: list[str] = []
+def message_content_blocks(rec: dict[str, Any]) -> list[Any]:
     message = rec.get("message")
     content = message.get("content") if isinstance(message, dict) else rec.get("content")
-    if isinstance(content, list):
-        for part in content:
-            if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name"):
-                names.append(str(part["name"]))
+    return content if isinstance(content, list) else []
+
+
+def raw_record_text(rec: dict[str, Any]) -> str:
+    message = rec.get("message")
+    return coerce_text(message if message is not None else rec.get("content"))
+
+
+def extract_cwd_from_text(text: str) -> str:
+    if not text:
+        return ""
+    match = CWD_RE.search(text)
+    if not match:
+        return ""
+    value = match.group(1).strip().strip("\"'")
+    if value.startswith("<"):
+        return ""
+    return value
+
+
+def extract_cwd_from_record(rec: dict[str, Any]) -> str:
+    cwd = rec.get("cwd") or rec.get("workspace") or rec.get("workspace_path")
+    if isinstance(cwd, str) and cwd.strip() and not cwd.startswith("<"):
+        return cwd.strip()
+    return extract_cwd_from_text(raw_record_text(rec))
+
+
+def role_message_tools(rec: dict[str, Any]) -> list[str]:
+    names: list[str] = []
+    for part in message_content_blocks(rec):
+        if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name"):
+            names.append(str(part["name"]))
     return names
+
+
+def tool_result_errors(rec: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    for part in message_content_blocks(rec):
+        if not isinstance(part, dict) or part.get("type") != "tool_result":
+            continue
+        if not (part.get("is_error") or part.get("isError")):
+            continue
+        content = part.get("content")
+        if isinstance(content, str):
+            text = content
+        else:
+            text = coerce_text(content)
+        if text:
+            errors.append(collapse(text, 240))
+    return errors
+
+
+def is_readable(path: Path) -> bool:
+    try:
+        if path.is_file():
+            with path.open("rb") as fh:
+                fh.read(1)
+            return True
+        if path.is_dir():
+            next(path.iterdir(), None)
+            return True
+    except OSError:
+        return False
+    return False
+
+
+def is_git_repo(cwd: Path | None) -> bool:
+    if cwd is None or not cwd.exists():
+        return False
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            cwd=cwd,
+            stderr=subprocess.DEVNULL,
+        )
+        return out.decode("utf-8", "replace").strip() == "true"
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return False
+
+
+def recent_workspace_files(root: Path | None, limit: int = 40) -> list[Path]:
+    if root is None or not root.is_dir():
+        return []
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [
+            name
+            for name in dirnames
+            if name in ALLOW_DOT_DIRS or not (name.startswith(".") or name in SKIP_WALK_DIRS)
+        ]
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.is_file():
+                found.append(path)
+        if len(found) > 400:
+            break
+    found.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+    return found[:limit]
+
+
+def workspace_progress_text(root: Path | None, tail: int = 20) -> str:
+    if root is None:
+        return ""
+    for rel in PROGRESS_CANDIDATES:
+        path = root / rel
+        if path.is_file() and is_readable(path):
+            return tail_text(path, tail)
+    return ""
+
+
+def summarize_role_message_jsonl(path: Path, kind: str, tail: int) -> dict[str, Any]:
+    if path.is_file() and not is_readable(path):
+        summary = empty_summary(str(path))
+        summary["kind"] = kind
+        summary["unreadable"] = True
+        summary["note"] = (
+            f"Transcript exists but is unreadable: {path}. "
+            "Host Read() tools may refuse /home/box/agent-data as a protected store. "
+            "If this Python adapter also cannot read it, use workspace-only."
+        )
+        return summary
+    events: list[str] = []
+    errors: list[str] = []
+    tools: list[str] = []
+    files: list[str] = []
+    last_user = ""
+    last_assistant = ""
+    cwd = ""
+    count = 0
+    for rec in iter_jsonl(path):
+        count += 1
+        if not cwd:
+            cwd = extract_cwd_from_record(rec)
+        if rec.get("type") == "turn_ended" and (rec.get("status") == "error" or rec.get("error")):
+            errors.append(collapse(f"{rec.get('status', '')} {rec.get('error', '')}".strip(), 240))
+        user = role_message_user_text(rec)
+        if user:
+            last_user = user
+            events.append(collapse(user, 200))
+        assistant = role_message_assistant_text(rec)
+        if assistant:
+            last_assistant = assistant
+            events.append(collapse(assistant, 200))
+        tools.extend(role_message_tools(rec))
+        files.extend(files_from_tool_record(rec))
+        errors.extend(tool_result_errors(rec))
+        if rec.get("error") or rec.get("is_error"):
+            errors.append(collapse(str(rec.get("error") or rec.get("content") or rec), 240))
+    return {
+        "target": str(path),
+        "kind": kind,
+        "event_count": count,
+        "bytes": file_bytes(path),
+        "cwd": cwd,
+        "last_user": collapse(last_user, 400),
+        "last_assistant": collapse(last_assistant, 400),
+        "recent_events": trim_list(events, tail),
+        "recent_tools": trim_list(tools, tail),
+        "errors": errors[-10:],
+        "files_touched": unique_keep_order(files)[-40:],
+    }
 
 
 def files_from_tool_record(rec: dict[str, Any]) -> list[str]:
@@ -346,6 +513,7 @@ def git_fingerprint(cwd: Path) -> dict[str, str]:
         "status": run(["git", "status", "--porcelain"]),
         "diffstat": run(["git", "diff", "--stat"]),
         "last_commit": run(["git", "log", "-1", "--oneline"]),
+        "is_git": run(["git", "rev-parse", "--is-inside-work-tree"]) == "true",
     }
 
 
@@ -411,6 +579,9 @@ def compute_fingerprint(
 ) -> dict[str, Any]:
     git = git_fingerprint(workspace)
     parts = [git["head"], git["status"], git["diffstat"]]
+    if not git.get("is_git"):
+        for path in recent_workspace_files(workspace, limit=30):
+            parts.append(stat_token(path))
     if file_index:
         for raw in file_index_paths(file_index):
             path = raw if raw.is_absolute() else workspace / raw
@@ -429,8 +600,41 @@ def compute_fingerprint(
         "workspace": str(workspace),
         "head": git["head"],
         "dirty": bool(git["status"].strip()),
+        "is_git": bool(git.get("is_git")),
         "transcript_grew_signal": stat_token(transcript) if transcript else "",
     }
+
+
+def workspace_match_score(row: SessionRecord, workspace: str) -> int:
+    if not workspace:
+        return 0
+    needles: list[str] = []
+    raw = workspace.rstrip("/")
+    if raw:
+        needles.append(raw)
+    try:
+        resolved = str(Path(raw).resolve())
+        if resolved not in needles:
+            needles.append(resolved)
+    except OSError:
+        pass
+    name = Path(raw).name
+    if name and name not in needles:
+        needles.append(name)
+    blob = " ".join(
+        [
+            row.cwd or "",
+            row.path,
+            row.first_user_intent or "",
+            row.id,
+            str(row.extra.get("workspace") or ""),
+        ]
+    )
+    score = 0
+    for index, needle in enumerate(needles):
+        if needle and needle in blob:
+            score = max(score, 3 - index)
+    return score
 
 
 def detect_kind(path: Path) -> str:

@@ -37,7 +37,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="List Codex, Cursor, Claude Code, Grok Bot, and Grok Build sessions (read-only)."
     )
-    parser.add_argument("--cwd-contains", default="", help="Filter by cwd, path, id, or intent")
+    parser.add_argument("--cwd-contains", default="", help="Hard filter by cwd, path, id, or intent")
+    parser.add_argument(
+        "--workspace",
+        default="",
+        help="Rank sessions that mention this worker workspace first. Does not drop others.",
+    )
     parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--json", action="store_true")
     parser.add_argument(
@@ -84,6 +89,7 @@ def main() -> int:
             exclude_ids=args.exclude_ids,
             mains_only=args.mains_only,
             growing_only=args.growing_only,
+            workspace=args.workspace,
         )
     roots = discovery_roots()
 

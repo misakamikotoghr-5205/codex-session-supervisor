@@ -52,17 +52,21 @@ IDENTIFY -> SEARCH -> SNAPSHOT -> NODES -> OVERVIEW -> STUCK? -> RECOVER -> CHOR
 
 Read [references/read-only-contract.md](references/read-only-contract.md) and [references/session-adapters.md](references/session-adapters.md).
 
-Run `scripts/list_sessions.py --kind auto`. Adapters cover:
+Pick the adapter from **evidence**, not from a Codex default. Unrelated rollouts in `~/.codex/sessions` are not the main session.
 
-- Codex: `$CODEX_HOME/sessions` or `~/.codex/sessions/**/rollout-*.jsonl` (`codex-rollout`). Sub-rollouts are children. Pass `--exclude-id` for this supervisor session.
-- Claude Code: `~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl` (`claude-project`)
-- Cursor local: `~/.cursor/projects/*/agent-transcripts/` plus extra roots (`cursor-local`)
-- Cursor / Grok Bot local: `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` among others (`grok-bot`). Skip `[SAND_HIDDEN_PROMPT]`. Exclude `sand-subagent-*`.
-- Cursor Cloud: MCP `list-cloud-agents` then `batch-fetch-details`, then snapshot the dump (`cursor-cloud`). Never follow-up a still-running agent.
-- Grok Build: `~/.grok/sessions/<urlencoded-cwd>/<id>/{summary.json,chat_history.jsonl,events.jsonl,subagents/}` (`grok-build`). Do not `grok -r` / `grok --resume` the main session.
-- Shared workspace: git log, working tree, existing `progress.md` / `.agent/` / `.supervisor/` (`workspace-only`)
+1. If the user gave a session id or transcript path, use that.
+2. Run `scripts/list_sessions.py --kind auto --workspace <worker-root> --exclude-id <self>`. `--workspace` ranks matches; it does not require git.
+3. **Grok Bot / Cursor box** (no `bcId`): `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` (`grok-bot`). Lines are `{role, message.content[text|tool_use|tool_result]}`. Skip `[SAND_HIDDEN_PROMPT]`. Exclude `sand-subagent-*`. Also try `--kind grok-bot --id <uuid>`.
+4. **Cursor IDE**: `~/.cursor/projects/*/agent-transcripts/` (`cursor-local`). Same JSONL shape.
+5. **Cursor Cloud MCP** (`list-cloud-agents` / `batch-fetch-details`) only when the user gave a `bcId` or agent URL. Many box drills have none.
+6. **Claude Code**: `~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl` (`claude-project`).
+7. **Codex**: `$CODEX_HOME/sessions` or `~/.codex/sessions/**/rollout-*.jsonl` (`codex-rollout`) only when those files exist **and** match the worker workspace. Sub-rollouts are children.
+8. **Grok Build**: `~/.grok/sessions/<urlencoded-cwd>/<id>/{summary.json,chat_history.jsonl,events.jsonl,subagents/}`. Do not `grok -r` / `grok --resume`.
+9. **Workspace-only**: worker tree is not git, transcript is missing, or the file is unreadable.
 
-Write the chosen target into `.supervisor/<run-id>/TARGET.md`. If several candidates exist, pick the one that matches the user's repo and is still active. If no transcript is reachable, set `kind: workspace-only` and say so. Never snapshot this supervisor session as if it were the main session.
+The host `Read()` tool may refuse `/home/box/agent-data/agent-transcripts` as a protected store. Still run the Python scripts. If the scripts also cannot read the file, set `kind: workspace-only` and supervise from the worker workspace files. Do not invent TARGET kinds. `grok-bot-cursor-transcript` is an alias of `grok-bot`.
+
+Write the chosen target into `.supervisor/<run-id>/TARGET.md`. If several candidates exist, pick the one that matches the worker workspace and is still active. Never snapshot this supervisor session as if it were the main session.
 
 ### 2. Mandatory first search
 
@@ -79,13 +83,13 @@ Log every query and every kept result in `.supervisor/<run-id>/SEARCH_LOG.md` us
 
 ### 3. Read-only snapshot
 
-Run `scripts/snapshot_session.py --kind auto --id <id> --path <path> --workspace <repo> --out .supervisor/<run-id>/snapshots/<utc>.md` (omit `--path` for workspace-only). The snapshot must contain:
+Run `scripts/snapshot_session.py --kind auto --id <id> --path <path> --workspace <worker-root> --out .supervisor/<run-id>/snapshots/<utc>.md`. `--workspace` may be a tree that is not a git repo. Omit `--path` or pass an unreadable transcript to get workspace-only evidence. The snapshot must contain:
 
-- Last user intent
+- Last user intent (or workspace progress notes when the transcript is unreadable)
 - Last assistant actions
 - Tool errors
 - Files touched
-- Git fingerprint
+- Git fingerprint **or** an explicit "not a git repo" note
 - Whether the transcript/working tree grew since the previous snapshot
 
 Do not quote secrets. Redact tokens, keys, and auth files.
@@ -162,8 +166,8 @@ Prefer leaving `.supervisor/<run-id>/DIRECTIVES.md` for the main session over si
 
 ### 9. Persist and wait
 
-1. Update `OVERVIEW.md`, `SEARCH_LOG.md`, node files, `FILE_INDEX.md`.
-2. Commit supervisor files on a supervisor branch if the user wants a durable record (`cursor/session-supervisor-<run-id>` or `supervisor/<run-id>`).
+1. Update `OVERVIEW.md`, `SEARCH_LOG.md`, node files, `FILE_INDEX.md` under `.supervisor/<run-id>/`.
+2. Persist there even when the worker tree is **not a git repo**. Do not `git init` the worker. Do not require `cursor/session-supervisor-<run-id>`. Only commit if the supervisor's own tree is already a git repo **and** the user wants a record.
 3. If a timer/subscription tool exists, schedule the next tick and end the turn. Otherwise, tell the user the next check time and stop. Do not busy-wait.
 
 ## Output the user should see each tick

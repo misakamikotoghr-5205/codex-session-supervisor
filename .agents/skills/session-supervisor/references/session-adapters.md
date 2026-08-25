@@ -9,7 +9,9 @@ scripts/list_sessions.py --kind auto|codex|cursor-cloud|cursor-local|grok-bot|cl
 scripts/snapshot_session.py --kind … --id … --path … --workspace … --out …
 ```
 
-If an adapter finds nothing, write `kind: workspace-only` in `TARGET.md` and supervise from git / tests / progress files. Lack of a transcript is not permission to guess intent.
+If an adapter finds nothing, or the transcript is unreadable, write `kind: workspace-only` in `TARGET.md` and supervise from the worker tree (git optional). Lack of a transcript is not permission to guess intent.
+
+Identify order: user id/path → `--workspace` rank → grok-bot / cursor-local JSONL → Cloud MCP only with a `bcId` → Codex only when those files match the workspace. Do not treat every `rollout-*.jsonl` as the main session.
 
 ## Implemented kinds
 
@@ -18,10 +20,10 @@ If an adapter finds nothing, write `kind: workspace-only` in `TARGET.md` and sup
 | `codex-rollout` | `codex` | `~/.codex/sessions/**/rollout-*.jsonl` |
 | `cursor-cloud` | `cursor-cloud` | MCP dumps under `/tmp/cursor/cloud-agent-transcripts/` |
 | `cursor-local` | `cursor-local` | `~/.cursor/projects/*/agent-transcripts/` plus extras |
-| `grok-bot` | `grok-bot` | `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` |
+| `grok-bot` | `grok-bot`, `grok-bot-cursor-transcript` | `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl` |
 | `claude-project` | `claude` | `~/.claude/projects/<cwd-with-/-to-->/<uuid>.jsonl` |
 | `grok-build` | `grok-build` | `~/.grok/sessions/<urlencoded-cwd>/<id>/{summary.json,chat_history.jsonl,events.jsonl,subagents/}` |
-| `workspace-only` | `workspace-only` | git + working tree |
+| `workspace-only` | `workspace-only` | working tree; git optional |
 
 `--kind auto` runs every transcript adapter. The same file is not listed twice: agent-data paths are `grok-bot` on auto.
 
@@ -51,10 +53,13 @@ If an adapter finds nothing, write `kind: workspace-only` in `TARGET.md` and sup
 ### Cursor / Grok Bot (`grok-bot`)
 
 - Extra root (not the only Cursor path): `/home/box/agent-data/agent-transcripts/<id>/<id>.jsonl`
-- Same `{role, message.content[]}` shape
+- JSONL: `{role, message.content[text|tool_use|tool_result]}`
 - Skip `[SAND_HIDDEN_PROMPT]`
 - Exclude `sand-subagent-*` and `--exclude-id` / `SUPERVISOR_SELF_ID`
+- Extract cwd from `Workspace Path` / `<user_info>` so `--workspace` ranking works
+- `Read()` may refuse this store; the Python adapter still tries. If it cannot read, list the id from the path and snapshot as workspace-only
 - No public separate Grok Bot schema. If the roots are absent, use `workspace-only`
+- Do not invent `grok-bot-cursor-transcript` as a TARGET kind; it aliases `grok-bot`
 
 ### Cursor Cloud
 
@@ -72,6 +77,9 @@ If an adapter finds nothing, write `kind: workspace-only` in `TARGET.md` and sup
 ## Flags
 
 - `list_sessions.py --exclude-id` / `SUPERVISOR_SELF_ID` — never snapshot this supervisor as the main
+- `--workspace <worker-root>` — rank sessions that mention that cwd first (Codex noise stays last)
+- `--cwd-contains` — hard filter
 - `--mains-only` — hide children
 - `growing` — transcript mtime inside `--growing-window` (default 180s)
 - `snapshot_session.py` writes files-touched, fingerprint, event_count/bytes, and `grew:` vs `--prev` or the previous file in `snapshots/`
+- Persist under `.supervisor/<run-id>/` when the worker is not a git repo

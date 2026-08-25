@@ -16,12 +16,14 @@ from .common import (
     git_fingerprint,
     git_status_files,
     is_excluded_session_id,
+    is_readable,
     resolve_kind,
     unique_keep_order,
+    workspace_match_score,
 )
 from .cursor_cloud import list_cursor_cloud, summarize_cursor_cloud
-from .cursor_local import list_cursor_local, summarize_cursor_local
-from .grok_bot import list_grok_bot, summarize_grok_bot
+from .cursor_local import find_cursor_local, list_cursor_local, summarize_cursor_local
+from .grok_bot import find_grok_bot, list_grok_bot, summarize_grok_bot
 from .grok_build import list_grok_build, summarize_grok_build
 from .workspace import summarize_workspace
 
@@ -52,6 +54,7 @@ def list_sessions(
     exclude_ids: list[str] | None = None,
     mains_only: bool = False,
     growing_only: bool = False,
+    workspace: str = "",
 ) -> list[SessionRecord]:
     resolved: list[str] = []
     if not kinds or kinds == ["auto"]:
@@ -103,27 +106,73 @@ def list_sessions(
         if cwd_contains and cwd_contains not in blob:
             continue
         filtered.append(row)
-    filtered.sort(key=lambda r: r.mtime, reverse=True)
+    filtered.sort(
+        key=lambda r: (
+            workspace_match_score(r, workspace),
+            1 if r.extra.get("growing") else 0,
+            r.mtime,
+        ),
+        reverse=True,
+    )
     if limit > 0:
         filtered = filtered[:limit]
     return filtered
 
 
 def find_session(session_id: str, kinds: list[str] | None = None) -> SessionRecord | None:
+    sid = (session_id or "").strip()
+    if not sid:
+        return None
+    direct = Path(sid)
+    if direct.exists():
+        kind = detect_kind(direct)
+        return SessionRecord(
+            kind=kind,
+            id=direct.parent.name if direct.parent.name == direct.stem else direct.stem,
+            path=str(direct),
+            mtime="",
+            bytes=0,
+        )
     for row in list_sessions(kinds=kinds, limit=0, exclude_ids=[]):
-        if row.id == session_id or row.path == session_id or Path(row.path).name == session_id:
+        if row.id == sid or row.path == sid or Path(row.path).name == sid:
             return row
-        if session_id and session_id in row.path:
+        if sid in row.path:
             return row
+    wanted = set()
+    if kinds and kinds != ["auto"]:
+        wanted = {resolve_kind(kind) for kind in kinds if resolve_kind(kind) != "auto"}
+    if not wanted or "grok-bot" in wanted:
+        found = find_grok_bot(sid)
+        if found:
+            return found
+    if not wanted or "cursor-local" in wanted:
+        found = find_cursor_local(sid)
+        if found:
+            return found
     return None
 
 
-def snapshot_summary(path: Path | None, kind: str, tail: int) -> dict:
+def snapshot_summary(
+    path: Path | None,
+    kind: str,
+    tail: int,
+    workspace: Path | None = None,
+) -> dict:
     kind = resolve_kind(kind) if kind not in SUMMARIZERS and kind != "auto" else kind
     if kind == "auto" and path is not None:
         kind = detect_kind(path)
+    if path is not None and path.exists() and not is_readable(path) and kind != "workspace-only":
+        summary = summarize_workspace(tail, workspace=workspace)
+        summary["target"] = str(path)
+        summary["note"] = (
+            f"Transcript exists but is unreadable: {path}. "
+            "Host Read() tools may refuse /home/box/agent-data as a protected store. "
+            "Stay workspace-only and supervise from working-tree files."
+        )
+        summary["unreadable"] = True
+        return summary
     if kind == "workspace-only" or path is None:
-        return summarize_workspace(tail)
+        return summarize_workspace(tail, workspace=workspace)
     summarizer = SUMMARIZERS.get(kind)
     if summarizer is None:
         raise SystemExit(f"unknown kind: {kind}")
