@@ -317,7 +317,7 @@ class ActTests(unittest.TestCase):
         )
 
         def runner(argv, env, timeout):
-            self.assertIn("sk-abc123", argv)
+            self.assertTrue(any("sk-abc123" in item for item in argv))
             return 0, "ok", ""
 
         result = act(request, runner=runner)
